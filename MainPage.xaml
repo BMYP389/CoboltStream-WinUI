@@ -1,0 +1,602 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<Page
+    x:Class="CoboltStreamWinUI.MainPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:local="using:CoboltStreamWinUI"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d">
+
+    <Grid Background="{StaticResource PageScrimBrush}">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="252" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <!-- Sidebar -->
+        <Border Grid.Column="0" Margin="12,4,0,12" Padding="12" CornerRadius="14"
+                Background="{StaticResource PanelBrush}"
+                BorderBrush="{StaticResource HairlineBrush}" BorderThickness="1">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <StackPanel Spacing="6">
+                    <!-- Brand (same logo and text as the website sidebar) -->
+                    <StackPanel Orientation="Horizontal" Spacing="10" Margin="4,4,0,10">
+                        <Border Width="34" Height="34" CornerRadius="10" Background="#FF000000">
+                            <Image Source="Assets/logo.png" Stretch="UniformToFill" />
+                        </Border>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="Cobolt Stream" FontSize="15" FontWeight="Bold" />
+                            <TextBlock Text="Official Streaming Platform" FontSize="10.5" FontWeight="SemiBold"
+                                       CharacterSpacing="50" Foreground="{StaticResource AccentTextBrush}" />
+                        </StackPanel>
+                    </StackPanel>
+
+                    <!-- Navigation -->
+                    <Button x:Name="ArtistButton" Style="{StaticResource NavItemStyle}" Click="ArtistButton_Click"
+                            AutomationProperties.Name="I AM P389">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <FontIcon Glyph="&#xE80F;" FontSize="16" Foreground="{StaticResource AccentTextBrush}" />
+                            <TextBlock x:Name="ArtistNavText" Text="I AM P389" FontSize="14" FontWeight="SemiBold" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="VariousArtistsButton" Style="{StaticResource NavItemStyle}" Click="VariousArtistsButton_Click"
+                            AutomationProperties.Name="Various Artists">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <FontIcon Glyph="&#xE716;" FontSize="16" Foreground="{StaticResource SecondaryTextBrush}" />
+                            <TextBlock Text="Various Artists" FontSize="14" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="SubmitButton" Style="{StaticResource NavItemStyle}" Click="SubmitButton_Click"
+                            AutomationProperties.Name="Submit">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <FontIcon Glyph="&#xE724;" FontSize="16" Foreground="{StaticResource SecondaryTextBrush}" />
+                            <TextBlock Text="Submit" FontSize="14" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="SearchButton" Style="{StaticResource NavItemStyle}" Click="SearchButton_Click"
+                            AutomationProperties.Name="Search">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <FontIcon Glyph="&#xE721;" FontSize="16" Foreground="{StaticResource SecondaryTextBrush}" />
+                            <TextBlock Text="Search" FontSize="14" />
+                        </StackPanel>
+                    </Button>
+                    <TextBox x:Name="SearchBox" PlaceholderText="Search tracks or albums"
+                             TextChanged="SearchBox_TextChanged" CornerRadius="8" Margin="0,4,0,0" />
+
+                    <!-- Library -->
+                    <TextBlock Text="YOUR LIBRARY" FontSize="11" FontWeight="SemiBold" CharacterSpacing="60"
+                               Foreground="{StaticResource TertiaryTextBrush}" Margin="6,12,0,2" />
+                    <StackPanel x:Name="LibraryPanel" Spacing="2" />
+                </StackPanel>
+
+                <!-- Footer -->
+                <Border Grid.Row="2" CornerRadius="8" Background="#0DFFFFFF" Padding="10,7" Margin="0,10,0,0">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Ellipse Width="7" Height="7" Fill="{StaticResource PositiveBrush}" VerticalAlignment="Center" />
+                        <TextBlock x:Name="SidebarStatusText" Text="Loading catalog..." FontSize="12"
+                                   Foreground="{StaticResource SecondaryTextBrush}" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </Border>
+
+        <!-- Main area -->
+        <Grid Grid.Column="1">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto" Padding="22,16,22,12">
+                <StackPanel Spacing="16">
+                    <StackPanel x:Name="PageHeader" Visibility="Collapsed">
+                        <TextBlock x:Name="PageTitle" Text="Search" FontSize="28" FontWeight="Bold" />
+                        <TextBlock x:Name="PageSubtitle" Text="Loading the live catalog..."
+                                   FontSize="13" Foreground="{StaticResource SecondaryTextBrush}" Margin="0,2,0,0" />
+                    </StackPanel>
+
+                    <!-- Loading -->
+                    <StackPanel x:Name="LoadingPanel" Orientation="Horizontal" Spacing="10" Margin="0,16,0,0">
+                        <ProgressRing IsActive="True" Width="18" Height="18" />
+                        <TextBlock Text="Fetching catalog.json from the site..." VerticalAlignment="Center"
+                                   Foreground="{StaticResource SecondaryTextBrush}" />
+                    </StackPanel>
+
+                    <!-- Error -->
+                    <Border x:Name="ErrorPanel" Visibility="Collapsed" CornerRadius="12"
+                            Background="#33EF4444" BorderBrush="#66EF4444" BorderThickness="1" Padding="16">
+                        <StackPanel Spacing="10">
+                            <TextBlock x:Name="ErrorText" TextWrapping="Wrap" />
+                            <Button Content="Try again" Click="RetryButton_Click" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Artist page hero (I AM P389) -->
+                    <Border x:Name="ArtistHeroCard" Visibility="Collapsed" CornerRadius="16"
+                            BorderBrush="{StaticResource HairlineBrush}" BorderThickness="1" Padding="20">
+                        <Border.Background>
+                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                <GradientStop Color="#E61A2E63" Offset="0" />
+                                <GradientStop Color="#E60E1524" Offset="1" />
+                            </LinearGradientBrush>
+                        </Border.Background>
+                        <Grid ColumnSpacing="18">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <Border Width="104" Height="104" CornerRadius="14" Background="#FF1E3A8A"
+                                    BorderBrush="#CCFFFFFF" BorderThickness="2" VerticalAlignment="Center">
+                                <Image x:Name="ArtistAvatar" Stretch="UniformToFill" />
+                            </Border>
+
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4" Margin="2,0,0,0">
+                                <Border CornerRadius="999" Background="#4D2F6BFF" BorderBrush="#4D8FB4FF"
+                                        BorderThickness="1" Padding="10,3" HorizontalAlignment="Left">
+                                    <TextBlock Text="INDEPENDENT ARTIST" FontSize="10.5" FontWeight="SemiBold"
+                                               CharacterSpacing="70" Foreground="{StaticResource AccentTextBrush}" />
+                                </Border>
+                                <TextBlock x:Name="ArtistNameText" Text="I AM P389" FontSize="30" FontWeight="Bold"
+                                           TextTrimming="CharacterEllipsis" />
+                                <TextBlock x:Name="ArtistBioText" FontSize="13"
+                                           Foreground="{StaticResource SecondaryTextBrush}"
+                                           TextWrapping="Wrap" MaxWidth="520" HorizontalAlignment="Left" />
+                                <TextBlock x:Name="ArtistMetaText" Text="0 tracks" FontSize="12"
+                                           Foreground="{StaticResource TertiaryTextBrush}" />
+                            </StackPanel>
+
+                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <Button x:Name="ArtistShuffleButton" Click="ArtistShuffleButton_Click"
+                                        AutomationProperties.Name="Shuffle" ToolTipService.ToolTip="Play a random track">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <FontIcon Glyph="&#xE8B1;" FontSize="13" />
+                                        <TextBlock Text="Shuffle" FontWeight="SemiBold" />
+                                    </StackPanel>
+                                </Button>
+                                <Button x:Name="ArtistPlayAllButton" Style="{StaticResource AccentButtonStyle}"
+                                        Click="ArtistPlayAllButton_Click" AutomationProperties.Name="Play all tracks"
+                                        ToolTipService.ToolTip="Play all tracks">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <FontIcon Glyph="&#xE768;" FontSize="12" />
+                                        <TextBlock Text="Play all" FontWeight="SemiBold" />
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <!-- Releases & Collections (artist page) -->
+                    <StackPanel x:Name="ReleasesSection" Visibility="Collapsed" Spacing="10">
+                        <Grid>
+                            <TextBlock Text="Releases &amp; Collections" FontSize="18" FontWeight="SemiBold"
+                                       VerticalAlignment="Center" />
+                            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right"
+                                        VerticalAlignment="Center">
+                                <TextBlock Text="Click a release to filter" FontSize="12"
+                                           Foreground="{StaticResource SecondaryTextBrush}" VerticalAlignment="Center" />
+                                <Button x:Name="ReleasesNewestButton" Content="Newest"
+                                        Click="ReleasesNewestButton_Click" AutomationProperties.Name="Sort releases newest" />
+                                <Button x:Name="ReleasesNameButton" Content="Name"
+                                        Click="ReleasesNameButton_Click" AutomationProperties.Name="Sort releases by name" />
+                            </StackPanel>
+                        </Grid>
+                        <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"
+                                      HorizontalScrollMode="Auto" VerticalScrollMode="Disabled">
+                            <StackPanel x:Name="AlbumsRow" Orientation="Horizontal" Spacing="12" Padding="0,0,0,4" />
+                        </ScrollViewer>
+                    </StackPanel>
+
+                    <!-- Various Artists hero -->
+                    <Border x:Name="VariousHeroCard" Visibility="Collapsed" CornerRadius="16"
+                            BorderBrush="{StaticResource HairlineBrush}" BorderThickness="1" Padding="20">
+                        <Border.Background>
+                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                <GradientStop Color="#E61A2E63" Offset="0" />
+                                <GradientStop Color="#E60E1524" Offset="1" />
+                            </LinearGradientBrush>
+                        </Border.Background>
+                        <Grid ColumnSpacing="18">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <Border Width="104" Height="104" CornerRadius="14" Background="#FF1E3A8A"
+                                    BorderBrush="#CCFFFFFF" BorderThickness="2" VerticalAlignment="Center">
+                                <Image x:Name="VariousAvatar" Stretch="UniformToFill" />
+                            </Border>
+
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4" Margin="2,0,0,0">
+                                <Border CornerRadius="999" Background="#4D2F6BFF" BorderBrush="#4D8FB4FF"
+                                        BorderThickness="1" Padding="10,3" HorizontalAlignment="Left">
+                                    <TextBlock Text="COMMUNITY &amp; FEATURES" FontSize="10.5" FontWeight="SemiBold"
+                                               CharacterSpacing="70" Foreground="{StaticResource AccentTextBrush}" />
+                                </Border>
+                                <TextBlock Text="Various Artists" FontSize="30" FontWeight="Bold" />
+                                <TextBlock Text="Curated tracks, collaborations, and guest releases from multiple artists."
+                                           FontSize="13" Foreground="{StaticResource SecondaryTextBrush}"
+                                           TextWrapping="Wrap" MaxWidth="520" HorizontalAlignment="Left" />
+                                <TextBlock x:Name="VariousCountText" Text="0 tracks" FontSize="12"
+                                           Foreground="{StaticResource TertiaryTextBrush}" />
+                            </StackPanel>
+
+                            <Button Grid.Column="2" x:Name="VariousPlayAllButton"
+                                    Style="{StaticResource AccentButtonStyle}" VerticalAlignment="Center"
+                                    Click="VariousPlayAllButton_Click" AutomationProperties.Name="Play all Various Artists tracks">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <FontIcon Glyph="&#xE768;" FontSize="12" />
+                                    <TextBlock Text="Play all" FontWeight="SemiBold" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+                    </Border>
+
+                    <!-- Artist submission page -->
+                    <StackPanel x:Name="SubmitSection" Visibility="Collapsed" Spacing="16">
+                        <Border CornerRadius="16" BorderBrush="{StaticResource HairlineBrush}" BorderThickness="1" Padding="20">
+                            <Border.Background>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                    <GradientStop Color="#E61A2E63" Offset="0" />
+                                    <GradientStop Color="#E60E1524" Offset="1" />
+                                </LinearGradientBrush>
+                            </Border.Background>
+                            <Grid ColumnSpacing="18">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="4">
+                                    <Border CornerRadius="999" Background="#4D2F6BFF" BorderBrush="#4D8FB4FF"
+                                            BorderThickness="1" Padding="10,3" HorizontalAlignment="Left">
+                                        <TextBlock Text="ARTIST SUBMISSIONS" FontSize="10.5" FontWeight="SemiBold"
+                                                   CharacterSpacing="70" Foreground="{StaticResource AccentTextBrush}" />
+                                    </Border>
+                                    <TextBlock Text="Submit your music" FontSize="30" FontWeight="Bold" />
+                                    <TextBlock Text="Fill in the details below. When you click Submit, your own Gmail opens with this email ready to send. You must attach your cover art and MP3 file in Gmail before you click Send."
+                                               FontSize="13" Foreground="{StaticResource SecondaryTextBrush}"
+                                               TextWrapping="Wrap" MaxWidth="640" HorizontalAlignment="Left" />
+                                </StackPanel>
+                                <Border Grid.Column="1" CornerRadius="999" Background="#1AFFFFFF" Padding="12,6"
+                                        VerticalAlignment="Center">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <FontIcon Glyph="&#xE715;" FontSize="12" Foreground="{StaticResource AccentTextBrush}"
+                                                  VerticalAlignment="Center" />
+                                        <TextBlock Text="cobolt.stream.au@gmail.com" FontSize="12" FontWeight="SemiBold"
+                                                   VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Border>
+                            </Grid>
+                        </Border>
+
+                        <Border CornerRadius="16" Background="{StaticResource CardBrush}"
+                                BorderBrush="{StaticResource HairlineBrush}" BorderThickness="1" Padding="20">
+                            <StackPanel Spacing="14">
+                                <Grid ColumnSpacing="14" RowSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+
+                                    <StackPanel Spacing="6">
+                                        <TextBlock Text="TRACK TITLE *" FontSize="11" FontWeight="SemiBold" CharacterSpacing="50"
+                                                   Foreground="{StaticResource SecondaryTextBrush}" />
+                                        <TextBox x:Name="SubmitTitleBox" PlaceholderText="e.g. Electric Horizon"
+                                                 TextChanged="SubmitText_Changed" AutomationProperties.Name="Track title" />
+                                    </StackPanel>
+
+                                    <StackPanel Grid.Column="1" Spacing="6">
+                                        <TextBlock Text="ARTIST NAME *" FontSize="11" FontWeight="SemiBold" CharacterSpacing="50"
+                                                   Foreground="{StaticResource SecondaryTextBrush}" />
+                                        <TextBox x:Name="SubmitArtistBox" PlaceholderText="e.g. I AM P389"
+                                                 TextChanged="SubmitText_Changed" AutomationProperties.Name="Artist name" />
+                                    </StackPanel>
+
+                                    <StackPanel Grid.Row="1" Spacing="6">
+                                        <TextBlock Text="RELEASE TYPE *" FontSize="11" FontWeight="SemiBold" CharacterSpacing="50"
+                                                   Foreground="{StaticResource SecondaryTextBrush}" />
+                                        <ComboBox x:Name="SubmitTypeBox" SelectedIndex="0" HorizontalAlignment="Stretch"
+                                                  SelectionChanged="SubmitSelection_Changed" AutomationProperties.Name="Release type">
+                                            <ComboBoxItem Content="Single" />
+                                            <ComboBoxItem Content="Album" />
+                                        </ComboBox>
+                                    </StackPanel>
+
+                                    <StackPanel Grid.Row="1" Grid.Column="1" Spacing="6">
+                                        <TextBlock Text="GENRE *" FontSize="11" FontWeight="SemiBold" CharacterSpacing="50"
+                                                   Foreground="{StaticResource SecondaryTextBrush}" />
+                                        <ComboBox x:Name="SubmitGenreBox" SelectedIndex="0" HorizontalAlignment="Stretch"
+                                                  SelectionChanged="SubmitSelection_Changed" AutomationProperties.Name="Genre">
+                                            <ComboBoxItem Content="Electronic" />
+                                            <ComboBoxItem Content="Ambient" />
+                                            <ComboBoxItem Content="Indie" />
+                                            <ComboBoxItem Content="Synth Wave" />
+                                            <ComboBoxItem Content="Pop" />
+                                            <ComboBoxItem Content="Hip-Hop" />
+                                            <ComboBoxItem Content="Acoustic" />
+                                        </ComboBox>
+                                    </StackPanel>
+
+                                    <StackPanel Grid.Row="2" Spacing="6">
+                                        <TextBlock Text="RELEASE DATE *" FontSize="11" FontWeight="SemiBold" CharacterSpacing="50"
+                                                   Foreground="{StaticResource SecondaryTextBrush}" />
+                                        <DatePicker x:Name="SubmitDatePicker" HorizontalAlignment="Stretch"
+                                                    DateChanged="SubmitDate_Changed" AutomationProperties.Name="Release date" />
+                                    </StackPanel>
+                                </Grid>
+
+                                <Border CornerRadius="12" Background="#26F59E0B" BorderBrush="#66F59E0B"
+                                        BorderThickness="1" Padding="14,10">
+                                    <TextBlock TextWrapping="Wrap" FontSize="13" Foreground="#FFFDE68A">
+                                        <Run Text="You must attach your files in Gmail." FontWeight="SemiBold" /><Run Text=" This app does not attach files. After Gmail opens, attach your cover art (JPG, JPEG or PNG) and your MP3 audio file to the email, then click Send." />
+                                    </TextBlock>
+                                </Border>
+
+                                <Border x:Name="SubmitErrorPanel" Visibility="Collapsed" CornerRadius="10"
+                                        Background="#33EF4444" BorderBrush="#66EF4444" BorderThickness="1" Padding="12,8">
+                                    <TextBlock x:Name="SubmitErrorText" TextWrapping="Wrap" FontSize="13" Foreground="#FFFFC9C9" />
+                                </Border>
+
+                                <Grid>
+                                    <TextBlock Text="This app does not send email or attach files. Your own Gmail account sends it."
+                                               FontSize="12" Foreground="{StaticResource TertiaryTextBrush}" VerticalAlignment="Center" />
+                                    <Button x:Name="SubmitGmailButton" HorizontalAlignment="Right"
+                                            Style="{StaticResource AccentButtonStyle}"
+                                            Click="SubmitGmailButton_Click" AutomationProperties.Name="Submit with Gmail">
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <FontIcon Glyph="&#xE715;" FontSize="13" />
+                                            <TextBlock Text="Submit with Gmail" FontWeight="SemiBold" />
+                                        </StackPanel>
+                                    </Button>
+                                </Grid>
+
+                                <!-- Steps shown after Submit opens Gmail -->
+                                <Border x:Name="SubmitNextPanel" Visibility="Collapsed" CornerRadius="14"
+                                        Background="#1F2F6BFF" BorderBrush="#4D6E9BFF" BorderThickness="1" Padding="18">
+                                    <StackPanel Spacing="10">
+                                        <TextBlock x:Name="SubmitNextStatusText" Text="" FontSize="14" FontWeight="SemiBold"
+                                                   TextWrapping="Wrap" />
+                                        <TextBlock Text="1.  In Gmail, click the paperclip icon and attach your cover art (JPG, JPEG or PNG)." FontSize="13"
+                                                   Foreground="{StaticResource SecondaryTextBrush}" TextWrapping="Wrap" />
+                                        <TextBlock Text="2.  Attach your MP3 audio file the same way." FontSize="13"
+                                                   Foreground="{StaticResource SecondaryTextBrush}" TextWrapping="Wrap" />
+                                        <TextBlock Text="3.  Check that both files show on the email, then click Send in Gmail." FontSize="13"
+                                                   Foreground="{StaticResource SecondaryTextBrush}" TextWrapping="Wrap" />
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <Button x:Name="OpenGmailAgainButton" Content="Open Gmail again"
+                                                    Click="OpenGmailAgainButton_Click" AutomationProperties.Name="Open Gmail again" />
+                                        </StackPanel>
+                                        <TextBlock Text="EMAIL THAT OPENS IN GMAIL" FontSize="11" FontWeight="SemiBold" CharacterSpacing="50"
+                                                   Foreground="{StaticResource TertiaryTextBrush}" Margin="0,4,0,0" />
+                                        <TextBox x:Name="SubmitPreviewBox" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap"
+                                                 Height="170" FontSize="12" CornerRadius="8" AutomationProperties.Name="Email preview" />
+                                        <TextBlock Text="If Gmail did not open with the email filled in, copy this link into your browser:"
+                                                   FontSize="12" Foreground="{StaticResource SecondaryTextBrush}" Margin="0,6,0,0" TextWrapping="Wrap" />
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBox x:Name="SubmitLinkBox" IsReadOnly="True" FontSize="11" CornerRadius="8"
+                                                     AutomationProperties.Name="Gmail link" />
+                                            <Button Grid.Column="1" Content="Copy link" Click="CopyLinkButton_Click"
+                                                    AutomationProperties.Name="Copy Gmail link" />
+                                        </Grid>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- Track list -->
+                    <StackPanel x:Name="TracksSection" Visibility="Collapsed" Spacing="6">
+                        <Grid Margin="2,2,2,2">
+                            <StackPanel>
+                                <TextBlock x:Name="TracksHeading" Text="Tracks" FontSize="18" FontWeight="SemiBold" />
+                                <TextBlock x:Name="TracksSubheading" FontSize="12"
+                                           Foreground="{StaticResource SecondaryTextBrush}" Margin="0,2,0,0" />
+                            </StackPanel>
+                            <TextBlock x:Name="TracksCount" FontSize="12.5" HorizontalAlignment="Right"
+                                       VerticalAlignment="Bottom" Foreground="{StaticResource TertiaryTextBrush}" />
+                        </Grid>
+
+                        <!-- Filter row: active release chip, genre pills and sort -->
+                        <StackPanel x:Name="FiltersPanel" Visibility="Collapsed" Orientation="Horizontal"
+                                    Spacing="10" Margin="2,0,2,4">
+                            <Button x:Name="ActiveAlbumChip" Visibility="Collapsed"
+                                    Click="ActiveAlbumChip_Click" AutomationProperties.Name="Clear release filter" />
+                            <StackPanel x:Name="GenrePanel" Orientation="Horizontal" Spacing="6" />
+                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                <Button x:Name="TracksNewestButton" Content="Newest"
+                                        Click="TracksNewestButton_Click" AutomationProperties.Name="Sort tracks newest" />
+                                <Button x:Name="TracksNameButton" Content="Name"
+                                        Click="TracksNameButton_Click" AutomationProperties.Name="Sort tracks by name" />
+                            </StackPanel>
+                        </StackPanel>
+
+                        <StackPanel x:Name="TrackList" Spacing="2" />
+                        <TextBlock x:Name="EmptyText" Visibility="Collapsed" Text="No tracks match."
+                                   Foreground="{StaticResource SecondaryTextBrush}" Margin="4,8,0,0" />
+
+                        <!-- Various Artists empty state -->
+                        <StackPanel x:Name="VariousEmptyPanel" Visibility="Collapsed" Spacing="6"
+                                    HorizontalAlignment="Center" Margin="0,30,0,26">
+                            <Border Width="56" Height="56" CornerRadius="16" Background="#332F6BFF"
+                                    HorizontalAlignment="Center" Margin="0,0,0,6">
+                                <FontIcon Glyph="&#xE716;" FontSize="24"
+                                          Foreground="{StaticResource AccentTextBrush}" />
+                            </Border>
+                            <TextBlock Text="No Various Artists tracks yet" FontSize="15" FontWeight="SemiBold"
+                                       HorizontalAlignment="Center" />
+                            <TextBlock Text="Check back soon for guest and featured music." FontSize="12.5"
+                                       Foreground="{StaticResource SecondaryTextBrush}" HorizontalAlignment="Center" />
+                        </StackPanel>
+                    </StackPanel>
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- Player bar -->
+            <Border Grid.Row="1" Background="{StaticResource PlayerBrush}"
+                    BorderBrush="{StaticResource HairlineBrush}" BorderThickness="0,1,0,0" Padding="16,10">
+                <Grid ColumnSpacing="16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="2*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <Grid Grid.Column="0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Border x:Name="PlayerCover" Width="44" Height="44" CornerRadius="8">
+                            <Border.Background>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                    <GradientStop Color="#FF2F6BFF" Offset="0" />
+                                    <GradientStop Color="#FF7C3AED" Offset="1" />
+                                </LinearGradientBrush>
+                            </Border.Background>
+                        </Border>
+                        <StackPanel Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center">
+                            <TextBlock x:Name="PlayerTitle" Text="Nothing playing" FontSize="13"
+                                       FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                            <TextBlock x:Name="PlayerArtist" Text="Pick a track to start" FontSize="11.5"
+                                       Foreground="{StaticResource SecondaryTextBrush}" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                    </Grid>
+
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <Button Style="{StaticResource IconButtonStyle}" Click="PreviousButton_Click"
+                                ToolTipService.ToolTip="Previous" AutomationProperties.Name="Previous">
+                            <FontIcon Glyph="&#xE892;" FontSize="14" />
+                        </Button>
+                        <Button x:Name="PlayPauseButton" Style="{StaticResource AccentButtonStyle}"
+                                Width="40" Height="40" CornerRadius="20" Padding="0"
+                                Click="PlayPauseButton_Click" ToolTipService.ToolTip="Play or pause"
+                                AutomationProperties.Name="Play or pause">
+                            <FontIcon x:Name="PlayPauseIcon" Glyph="&#xE768;" FontSize="15" Foreground="White" />
+                        </Button>
+                        <Button Style="{StaticResource IconButtonStyle}" Click="NextButton_Click"
+                                ToolTipService.ToolTip="Next" AutomationProperties.Name="Next">
+                            <FontIcon Glyph="&#xE893;" FontSize="14" />
+                        </Button>
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8"
+                                HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <FontIcon Glyph="&#xE767;" FontSize="14" Foreground="{StaticResource SecondaryTextBrush}" />
+                        <Slider x:Name="VolumeSlider" Width="110" Minimum="0" Maximum="100" Value="80"
+                                ValueChanged="VolumeSlider_ValueChanged" VerticalAlignment="Center"
+                                AutomationProperties.Name="Volume" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- Welcome page (first screen) -->
+        <Grid x:Name="WelcomeOverlay" Grid.ColumnSpan="2">
+            <Grid.Background>
+                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                    <GradientStop Color="#FF0C1426" Offset="0" />
+                    <GradientStop Color="#FF07090D" Offset="1" />
+                </LinearGradientBrush>
+            </Grid.Background>
+
+            <StackPanel MaxWidth="560" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12">
+                <Border Width="78" Height="78" CornerRadius="22" HorizontalAlignment="Center">
+                    <Border.Background>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                            <GradientStop Color="#FF2F6BFF" Offset="0" />
+                            <GradientStop Color="#FF22D3EE" Offset="1" />
+                        </LinearGradientBrush>
+                    </Border.Background>
+                    <TextBlock Text="&#x266A;" FontSize="36" FontWeight="Bold" Foreground="White"
+                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+
+                <StackPanel Spacing="6">
+                    <TextBlock Text="Welcome to CoboltStream" FontSize="40" FontWeight="Bold"
+                               HorizontalAlignment="Center" TextAlignment="Center" />
+                    <TextBlock Text="A native Windows music player for your own catalog."
+                               FontSize="16" Foreground="{StaticResource SecondaryTextBrush}"
+                               HorizontalAlignment="Center" TextAlignment="Center" />
+                </StackPanel>
+
+                <StackPanel Spacing="8" Margin="0,8,0,4">
+                    <Border CornerRadius="12" Background="#14FFFFFF" Padding="13,9">
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <FontIcon Glyph="&#xE80F;" FontSize="18"
+                                      Foreground="{StaticResource AccentTextBrush}" VerticalAlignment="Center" />
+                            <StackPanel Spacing="1">
+                                <TextBlock x:Name="WelcomeArtistTitle" Text="I AM P389" FontSize="13.5" FontWeight="SemiBold" />
+                                <TextBlock Text="Artist page with releases and every track."
+                                           FontSize="12" Foreground="{StaticResource SecondaryTextBrush}" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                    <Border CornerRadius="12" Background="#14FFFFFF" Padding="13,9">
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <FontIcon Glyph="&#xE716;" FontSize="18"
+                                      Foreground="{StaticResource AccentTextBrush}" VerticalAlignment="Center" />
+                            <StackPanel Spacing="1">
+                                <TextBlock Text="Various Artists" FontSize="13.5" FontWeight="SemiBold" />
+                                <TextBlock Text="Guest and featured music from other artists."
+                                           FontSize="12" Foreground="{StaticResource SecondaryTextBrush}" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                    <Border CornerRadius="12" Background="#14FFFFFF" Padding="13,9">
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <FontIcon Glyph="&#xE724;" FontSize="18"
+                                      Foreground="{StaticResource AccentTextBrush}" VerticalAlignment="Center" />
+                            <StackPanel Spacing="1">
+                                <TextBlock Text="Submit" FontSize="13.5" FontWeight="SemiBold" />
+                                <TextBlock Text="Send your music to the team with Gmail."
+                                           FontSize="12" Foreground="{StaticResource SecondaryTextBrush}" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                    <Border CornerRadius="12" Background="#14FFFFFF" Padding="13,9">
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <FontIcon Glyph="&#xE721;" FontSize="18"
+                                      Foreground="{StaticResource AccentTextBrush}" VerticalAlignment="Center" />
+                            <StackPanel Spacing="1">
+                                <TextBlock Text="Search" FontSize="13.5" FontWeight="SemiBold" />
+                                <TextBlock Text="Find a track by name, album or genre."
+                                           FontSize="12" Foreground="{StaticResource SecondaryTextBrush}" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <Button x:Name="WelcomeStartButton" Style="{StaticResource AccentButtonStyle}"
+                        HorizontalAlignment="Center" Padding="24,10" Click="WelcomeStartButton_Click"
+                        AutomationProperties.Name="Get started">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="Get started" FontSize="14" FontWeight="SemiBold" />
+                        <FontIcon Glyph="&#xE72A;" FontSize="13" />
+                    </StackPanel>
+                </Button>
+
+                <TextBlock x:Name="WelcomeStatusText" Text="Loading the live catalog..."
+                           FontSize="12" Foreground="{StaticResource TertiaryTextBrush}"
+                           HorizontalAlignment="Center" />
+            </StackPanel>
+        </Grid>
+    </Grid>
+</Page>

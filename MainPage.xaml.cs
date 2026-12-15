@@ -1,0 +1,1042 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.Media;
+using Windows.Media.Core;
+using Windows.Media.Playback;
+using Windows.Storage.Streams;
+using Windows.UI;
+
+namespace CoboltStreamWinUI;
+
+public sealed partial class MainPage : Page
+{
+    private const string BaseUrl = "https://bmyp389.github.io/CoboltStream/";
+    private const string CatalogUrl = BaseUrl + "catalog.json";
+    private const string VariousUrl = BaseUrl + "various-artists.json";
+    private const string AvatarUrl = BaseUrl + "covers/avatar.jpg";
+    private const string FallbackBio = "Original tracks, demos, and releases — hosted and streamed directly.";
+    private const string SubmissionInbox = "cobolt.stream.au@gmail.com";
+
+    private static readonly SolidColorBrush WhiteBrush = Rgb(255, 255, 255, 255);
+    private static readonly SolidColorBrush SecondaryBrush = Rgb(255, 255, 255, 0xA6);
+    private static readonly SolidColorBrush TertiaryBrush = Rgb(255, 255, 255, 0x80);
+    private static readonly SolidColorBrush AccentTextBrush = Rgb(0x8F, 0xB4, 0xFF, 255);
+    private static readonly SolidColorBrush HoverBrush = Rgb(255, 255, 255, 0x0F);
+    private static readonly SolidColorBrush AccentSoftBrush = Rgb(0x2F, 0x6B, 0xFF, 0x26);
+    private static readonly SolidColorBrush TransparentBrush = Rgb(0, 0, 0, 0);
+
+    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(20) };
+    private readonly MediaPlayer _player = new();
+    private readonly Dictionary<string, (Border Row, TextBlock Title, TextBlock Duration, string Length)> _rows = new();
+
+    private List<Track> _tracks = new();
+    private List<Track> _various = new();
+    private List<Track> _visible = new();
+    private List<Track> _queue = new();
+    private string _artist = "I AM P389";
+    private string _bio = FallbackBio;
+    private string _genre = "All";
+    private string _trackSort = "newest";
+    private string _variousGenre = "All";
+    private string _variousSort = "newest";
+    private string _albumSort = "newest";
+    private string? _selectedAlbum;
+    private string _view = "artist";
+    private Track? _current;
+    private bool _isPlaying;
+    private bool _loaded;
+
+    public MainPage()
+    {
+        InitializeComponent();
+
+        _player.AutoPlay = true;
+        _player.Volume = 0.8;
+        _player.MediaEnded += (_, _) => DispatcherQueue.TryEnqueue(PlayNext);
+        _player.SystemMediaTransportControls.IsEnabled = true;
+        _player.SystemMediaTransportControls.IsPlayEnabled = true;
+        _player.SystemMediaTransportControls.IsPauseEnabled = true;
+        _player.SystemMediaTransportControls.IsNextEnabled = true;
+        _player.SystemMediaTransportControls.IsPreviousEnabled = true;
+        _player.SystemMediaTransportControls.ButtonPressed += OnMediaButtonPressed;
+
+        SubmitDatePicker.Date = DateTimeOffset.Now;
+
+        Loaded += async (_, _) => await LoadCatalogAsync();
+    }
+
+    // ---------------------------------------------------------------- catalog
+
+    private async Task LoadCatalogAsync()
+    {
+        LoadingPanel.Visibility = Visibility.Visible;
+        ErrorPanel.Visibility = Visibility.Collapsed;
+        TracksSection.Visibility = Visibility.Collapsed;
+        ArtistHeroCard.Visibility = Visibility.Collapsed;
+        ReleasesSection.Visibility = Visibility.Collapsed;
+        VariousHeroCard.Visibility = Visibility.Collapsed;
+        SubmitSection.Visibility = Visibility.Collapsed;
+        PageHeader.Visibility = Visibility.Collapsed;
+        SidebarStatusText.Text = "Loading catalog...";
+        WelcomeStatusText.Text = "Loading the live catalog...";
+
+        try
+        {
+            var sw = Stopwatch.StartNew();
+            string json = await _http.GetStringAsync(CatalogUrl);
+            string? variousJson = null;
+            try { variousJson = await _http.GetStringAsync(VariousUrl); } catch { }
+            var catalog = JsonSerializer.Deserialize(json, CatalogJsonContext.Default.Catalog) ?? new Catalog();
+            sw.Stop();
+
+            _tracks = catalog.Tracks ?? new List<Track>();
+            _artist = string.IsNullOrWhiteSpace(catalog.Profile?.Name) ? "I AM P389" : catalog.Profile!.Name;
+            _bio = string.IsNullOrWhiteSpace(catalog.Profile?.Bio) ? FallbackBio : catalog.Profile!.Bio!;
+            _various = new List<Track>();
+            if (variousJson != null)
+            {
+                try
+                {
+                    var v = JsonSerializer.Deserialize(variousJson, CatalogJsonContext.Default.VariousArtistsFile);
+                    var ids = new HashSet<string>(_tracks.Select(t => t.Id));
+                    _various = (v?.Tracks ?? new List<Track>())
+                        .Where(t => !string.IsNullOrEmpty(t.Id) && ids.Add(t.Id))
+                        .ToList();
+                }
+                catch { }
+            }
+            _genre = "All";
+            _variousGenre = "All";
+            _selectedAlbum = null;
+
+            var avatar = new BitmapImage(new Uri(AvatarUrl));
+            ArtistAvatar.Source = avatar;
+            VariousAvatar.Source = avatar;
+            ArtistNavText.Text = _artist;
+            AutomationProperties.SetName(ArtistButton, _artist);
+            WelcomeArtistTitle.Text = _artist;
+            ArtistNameText.Text = _artist;
+            ArtistBioText.Text = _bio;
+            ArtistMetaText.Text = $"{_tracks.Count} track{(_tracks.Count == 1 ? "" : "s")} · {FormatTotal(_tracks)}";
+            VariousCountText.Text = $"{_various.Count} track{(_various.Count == 1 ? "" : "s")}";
+            _loaded = true;
+
+            LoadingPanel.Visibility = Visibility.Collapsed;
+            SidebarStatusText.Text = $"Live catalog · {_tracks.Count} tracks · {sw.ElapsedMilliseconds} ms";
+            WelcomeStatusText.Text = $"Live catalog ready · {_tracks.Count} tracks · {_various.Count} on Various Artists";
+
+            if (_tracks.Count == 0)
+            {
+                PageHeader.Visibility = Visibility.Visible;
+                PageTitle.Text = _artist;
+                PageSubtitle.Text = "The catalog is empty.";
+                return;
+            }
+
+            ShowArtist();
+        }
+        catch (Exception ex)
+        {
+            LoadingPanel.Visibility = Visibility.Collapsed;
+            ErrorPanel.Visibility = Visibility.Visible;
+            ErrorText.Text = "Could not load the catalog from the site.\n" + ex.Message;
+            SidebarStatusText.Text = "Offline";
+            PageHeader.Visibility = Visibility.Visible;
+            PageTitle.Text = _artist;
+            PageSubtitle.Text = "The catalog could not be loaded.";
+            WelcomeStatusText.Text = "Could not reach the site. Open the app and try again.";
+        }
+    }
+
+    private void RetryButton_Click(object sender, RoutedEventArgs e) => _ = LoadCatalogAsync();
+
+    // ---------------------------------------------------------------- views
+
+    private void ShowArtist(string? albumFilter = null)
+    {
+        _view = "artist";
+        _selectedAlbum = albumFilter != null && _tracks.Any(t => t.Album == albumFilter) ? albumFilter : null;
+        PageHeader.Visibility = Visibility.Collapsed;
+        ArtistHeroCard.Visibility = Visibility.Visible;
+        ReleasesSection.Visibility = Visibility.Visible;
+        VariousHeroCard.Visibility = Visibility.Collapsed;
+        SubmitSection.Visibility = Visibility.Collapsed;
+        BuildAlbumsRow();
+        BuildGenreFilters();
+        ApplyArtistList();
+        BuildLibrary();
+        UpdateNavSelection();
+    }
+
+    private void ApplyArtistList()
+    {
+        IEnumerable<Track> query = _tracks;
+        if (_selectedAlbum != null) query = query.Where(t => t.Album == _selectedAlbum);
+        if (_genre != "All") query = query.Where(t => t.Genre == _genre);
+        var items = _trackSort == "name"
+            ? query.OrderBy(t => t.Title, StringComparer.OrdinalIgnoreCase).ToList()
+            : query.OrderByDescending(CreatedAt).ToList();
+
+        bool hasAlbum = _selectedAlbum != null;
+        ActiveAlbumChip.Visibility = hasAlbum ? Visibility.Visible : Visibility.Collapsed;
+        if (hasAlbum)
+        {
+            ActiveAlbumChip.Content = $"Release: {_selectedAlbum}  ×";
+            StylePill(ActiveAlbumChip, true);
+        }
+
+        ApplyList(items, "Tracks", "Your uploaded and hosted tracks ready to stream.");
+        EmptyText.Text = "No tracks match.";
+        ArtistPlayAllButton.IsEnabled = items.Count > 0;
+        ArtistShuffleButton.IsEnabled = items.Count > 0;
+
+        StylePill(ReleasesNewestButton, _albumSort == "newest");
+        StylePill(ReleasesNameButton, _albumSort == "name");
+    }
+
+    private void ShowVarious()
+    {
+        if (!_loaded) return;
+        _view = "various";
+        _selectedAlbum = null;
+        PageHeader.Visibility = Visibility.Collapsed;
+        ArtistHeroCard.Visibility = Visibility.Collapsed;
+        ReleasesSection.Visibility = Visibility.Collapsed;
+        VariousHeroCard.Visibility = Visibility.Visible;
+        SubmitSection.Visibility = Visibility.Collapsed;
+        BuildGenreFilters();
+        ApplyVariousList();
+        BuildLibrary();
+        UpdateNavSelection();
+    }
+
+    private void ApplyVariousList()
+    {
+        IEnumerable<Track> query = _various;
+        if (_variousGenre != "All") query = query.Where(t => t.Genre == _variousGenre);
+        var items = _variousSort == "name"
+            ? query.OrderBy(t => t.Title, StringComparer.OrdinalIgnoreCase).ToList()
+            : query.OrderByDescending(CreatedAt).ToList();
+        ApplyList(items, "Tracks", "Music from featured and contributing artists.");
+        VariousPlayAllButton.IsEnabled = items.Count > 0;
+    }
+
+    private void BuildGenreFilters()
+    {
+        GenrePanel.Children.Clear();
+        var source = _view == "various" ? _various : _tracks;
+        string current = _view == "various" ? _variousGenre : _genre;
+        var genres = new List<string> { "All" };
+        genres.AddRange(source.Select(t => t.Genre).Where(g => !string.IsNullOrWhiteSpace(g)).Distinct());
+        foreach (string genre in genres)
+        {
+            string g = genre;
+            var pill = MakePill(g, current == g);
+            AutomationProperties.SetName(pill, $"Genre {g}");
+            pill.Click += (_, _) =>
+            {
+                if (_view == "various")
+                {
+                    _variousGenre = g;
+                    BuildGenreFilters();
+                    ApplyVariousList();
+                }
+                else if (_view == "artist")
+                {
+                    _genre = g;
+                    BuildGenreFilters();
+                    ApplyArtistList();
+                }
+            };
+            GenrePanel.Children.Add(pill);
+        }
+
+        string sort = _view == "various" ? _variousSort : _trackSort;
+        StylePill(TracksNewestButton, sort == "newest");
+        StylePill(TracksNameButton, sort == "name");
+    }
+
+    private void BuildAlbumsRow()
+    {
+        AlbumsRow.Children.Clear();
+        var names = _tracks.Select(t => t.Album)
+            .Where(a => !string.IsNullOrWhiteSpace(a))
+            .Distinct()
+            .ToList();
+        var ordered = _albumSort == "name"
+            ? names.OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList()
+            : names.OrderByDescending(n => _tracks.Where(t => t.Album == n).Max(CreatedAt)).ToList();
+
+        foreach (string album in ordered)
+        {
+            string name = album;
+            var albumTracks = _tracks.Where(t => t.Album == name).ToList();
+            if (albumTracks.Count == 0) continue;
+
+            bool selected = _selectedAlbum == name;
+            var cover = new Border
+            {
+                Width = 128,
+                Height = 128,
+                CornerRadius = new CornerRadius(10),
+                Background = CoverBrush(albumTracks[0]),
+            };
+            var title = new TextBlock
+            {
+                Text = name,
+                FontSize = 13.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = WhiteBrush,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Margin = new Thickness(0, 8, 0, 0),
+            };
+            var meta = new TextBlock
+            {
+                Text = $"{albumTracks.Count} track{(albumTracks.Count == 1 ? "" : "s")} · {FormatTotal(albumTracks)}",
+                FontSize = 11.5,
+                Foreground = SecondaryBrush,
+                Margin = new Thickness(0, 2, 0, 0),
+            };
+            var stack = new StackPanel();
+            stack.Children.Add(cover);
+            stack.Children.Add(title);
+            stack.Children.Add(meta);
+
+            var card = new Border
+            {
+                Width = 148,
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(10),
+                Background = selected ? AccentSoftBrush : Rgb(255, 255, 255, 0x0F),
+                BorderBrush = selected ? AccentTextBrush : TransparentBrush,
+                BorderThickness = new Thickness(1),
+                Child = stack,
+            };
+            var button = new Button
+            {
+                Padding = new Thickness(0),
+                Background = TransparentBrush,
+                BorderThickness = new Thickness(0),
+                CornerRadius = new CornerRadius(12),
+                Content = card,
+                Tag = name,
+            };
+            AutomationProperties.SetName(button, "Release " + name);
+            button.Click += (_, _) => ToggleAlbumFilter(name);
+            AlbumsRow.Children.Add(button);
+        }
+    }
+
+    private void ToggleAlbumFilter(string album)
+    {
+        _selectedAlbum = _selectedAlbum == album ? null : album;
+        BuildAlbumsRow();
+        ApplyArtistList();
+        BuildLibrary();
+    }
+
+    private void ApplySearch()
+    {
+        if (!_loaded) return;
+
+        string q = (SearchBox.Text ?? "").Trim();
+        if (q.Length == 0)
+        {
+            if (_view == "search") ShowArtist(_selectedAlbum);
+            return;
+        }
+
+        _view = "search";
+        PageHeader.Visibility = Visibility.Visible;
+        PageTitle.Text = "Search";
+        PageSubtitle.Text = $"Results for \"{q}\"";
+        ArtistHeroCard.Visibility = Visibility.Collapsed;
+        ReleasesSection.Visibility = Visibility.Collapsed;
+        VariousHeroCard.Visibility = Visibility.Collapsed;
+        SubmitSection.Visibility = Visibility.Collapsed;
+
+        var matches = _tracks.Concat(_various)
+            .GroupBy(t => t.Id)
+            .Select(g => g.First())
+            .Where(t => t.Title.Contains(q, StringComparison.OrdinalIgnoreCase)
+                     || t.Album.Contains(q, StringComparison.OrdinalIgnoreCase)
+                     || t.Genre.Contains(q, StringComparison.OrdinalIgnoreCase)
+                     || (t.Artist ?? "").Contains(q, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(CreatedAt)
+            .ToList();
+        ApplyList(matches, "Tracks", "Results from all pages of the catalog.");
+        EmptyText.Text = "No tracks match.";
+        BuildLibrary();
+        UpdateNavSelection();
+    }
+
+    private void ApplyList(List<Track> items, string heading, string subheading)
+    {
+        _visible = items;
+        _rows.Clear();
+        TrackList.Children.Clear();
+
+        TracksSection.Visibility = Visibility.Visible;
+        TracksHeading.Text = heading;
+        TracksSubheading.Text = subheading;
+        TracksCount.Text = $"{items.Count} track{(items.Count == 1 ? "" : "s")}";
+        FiltersPanel.Visibility = _view == "artist" || _view == "various" ? Visibility.Visible : Visibility.Collapsed;
+        bool empty = items.Count == 0;
+        EmptyText.Visibility = empty && _view != "various" ? Visibility.Visible : Visibility.Collapsed;
+        VariousEmptyPanel.Visibility = empty && _view == "various" ? Visibility.Visible : Visibility.Collapsed;
+
+        for (int i = 0; i < items.Count; i++)
+        {
+            TrackList.Children.Add(MakeTrackRow(items[i], i + 1));
+        }
+    }
+
+    private Border MakeTrackRow(Track t, int number)
+    {
+        string length = FormatTime(t.Duration);
+
+        var num = new TextBlock
+        {
+            Text = number.ToString("00"),
+            Width = 28,
+            FontSize = 12,
+            Foreground = TertiaryBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+
+        var cover = new Border
+        {
+            Width = 40,
+            Height = 40,
+            CornerRadius = new CornerRadius(6),
+            Background = CoverBrush(t),
+        };
+
+        var title = new TextBlock
+        {
+            Text = t.Title,
+            FontSize = 14,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = WhiteBrush,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+
+        string subLine = _view == "various"
+            ? $"{(string.IsNullOrEmpty(t.Artist) ? "Various Artist" : t.Artist)}  ·  {(string.IsNullOrEmpty(t.Album) ? "Single" : t.Album)}"
+            : $"{t.Album}  ·  {t.Genre}";
+        var sub = new TextBlock
+        {
+            Text = subLine,
+            FontSize = 12,
+            Foreground = SecondaryBrush,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+
+        var texts = new StackPanel
+        {
+            Margin = new Thickness(12, 0, 8, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Spacing = 1,
+        };
+        texts.Children.Add(title);
+        texts.Children.Add(sub);
+
+        var duration = new TextBlock
+        {
+            Text = length,
+            FontSize = 12.5,
+            Foreground = SecondaryBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(10, 0, 4, 0),
+        };
+
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(num, 0);
+        Grid.SetColumn(cover, 1);
+        Grid.SetColumn(texts, 2);
+        Grid.SetColumn(duration, 3);
+        grid.Children.Add(num);
+        grid.Children.Add(cover);
+        grid.Children.Add(texts);
+        grid.Children.Add(duration);
+
+        var row = new Border
+        {
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(10, 6, 10, 6),
+            Background = TransparentBrush,
+            Tag = t,
+            Child = grid,
+        };
+        row.Tapped += TrackRow_Tapped;
+        row.PointerEntered += TrackRow_PointerEntered;
+        row.PointerExited += TrackRow_PointerExited;
+
+        _rows[t.Id] = (row, title, duration, length);
+        StyleRow(t);
+        return row;
+    }
+
+    private void StyleRow(Track t)
+    {
+        if (!_rows.TryGetValue(t.Id, out var parts)) return;
+        bool isCurrent = _current != null && _current.Id == t.Id;
+        parts.Title.Foreground = isCurrent ? AccentTextBrush : WhiteBrush;
+        parts.Duration.Text = isCurrent ? (_isPlaying ? "Playing" : "Paused") : parts.Length;
+        parts.Duration.Foreground = isCurrent ? AccentTextBrush : SecondaryBrush;
+    }
+
+    private void UpdateRowStates()
+    {
+        foreach (var track in _visible) StyleRow(track);
+    }
+
+    private void UpdateNavSelection()
+    {
+        ArtistButton.Background = _view == "artist" ? AccentSoftBrush : TransparentBrush;
+        VariousArtistsButton.Background = _view == "various" ? AccentSoftBrush : TransparentBrush;
+        SubmitButton.Background = _view == "submit" ? AccentSoftBrush : TransparentBrush;
+    }
+
+    private static Button MakePill(string text, bool active)
+    {
+        var button = new Button { Content = text };
+        StylePill(button, active);
+        return button;
+    }
+
+    private static void StylePill(Button button, bool active)
+    {
+        button.FontSize = 11.5;
+        button.FontWeight = FontWeights.SemiBold;
+        button.CornerRadius = new CornerRadius(999);
+        button.Padding = new Thickness(11, 4, 11, 4);
+        button.MinWidth = 0;
+        button.MinHeight = 0;
+        button.BorderThickness = new Thickness(0);
+        button.Background = active
+            ? new SolidColorBrush(Color.FromArgb(255, 0x2F, 0x6B, 0xFF))
+            : Rgb(255, 255, 255, 0x14);
+        button.Foreground = active ? WhiteBrush : SecondaryBrush;
+    }
+
+    private static long CreatedAt(Track t)
+    {
+        string digits = new(t.Id.Where(char.IsDigit).ToArray());
+        return long.TryParse(digits, out long value) ? value : 0;
+    }
+
+    // ---------------------------------------------------------------- library
+
+    private void BuildLibrary()
+    {
+        LibraryPanel.Children.Clear();
+        LibraryPanel.Children.Add(MakeLibraryItem("All tracks", null, null));
+        foreach (string album in _tracks.Select(t => t.Album).Distinct())
+        {
+            LibraryPanel.Children.Add(MakeLibraryItem(album, album, _tracks.First(t => t.Album == album)));
+        }
+    }
+
+    private Button MakeLibraryItem(string label, string? album, Track? coverTrack)
+    {
+        bool selected = album == null
+            ? _view == "artist" && _selectedAlbum == null
+            : _view == "artist" && _selectedAlbum == album;
+
+        Border art;
+        if (coverTrack != null)
+        {
+            art = new Border
+            {
+                Width = 28,
+                Height = 28,
+                CornerRadius = new CornerRadius(6),
+                Background = CoverBrush(coverTrack),
+            };
+        }
+        else
+        {
+            art = new Border
+            {
+                Width = 28,
+                Height = 28,
+                CornerRadius = new CornerRadius(6),
+                Background = new LinearGradientBrush
+                {
+                    StartPoint = new Windows.Foundation.Point(0, 0),
+                    EndPoint = new Windows.Foundation.Point(1, 1),
+                    GradientStops =
+                    {
+                        new GradientStop { Color = Color.FromArgb(255, 0x2F, 0x6B, 0xFF), Offset = 0 },
+                        new GradientStop { Color = Color.FromArgb(255, 0x22, 0xD3, 0xEE), Offset = 1 },
+                    },
+                },
+                Child = new FontIcon
+                {
+                    Glyph = "\uE8D6",
+                    FontSize = 13,
+                    Foreground = WhiteBrush,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                },
+            };
+        }
+
+        var text = new TextBlock
+        {
+            Text = label,
+            FontSize = 13.5,
+            Foreground = selected ? WhiteBrush : SecondaryBrush,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+
+        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+        content.Children.Add(art);
+        content.Children.Add(text);
+
+        var button = new Button
+        {
+            Style = (Style)Application.Current.Resources["NavItemStyle"],
+            Background = selected ? AccentSoftBrush : TransparentBrush,
+            Content = content,
+            Tag = album,
+        };
+        button.Click += (_, _) =>
+        {
+            ClearSearch();
+            ShowArtist(album);
+        };
+        return button;
+    }
+
+    // ---------------------------------------------------------------- events
+
+    private void ArtistButton_Click(object sender, RoutedEventArgs e)
+    {
+        ClearSearch();
+        if (_loaded) ShowArtist();
+    }
+
+    private void VariousArtistsButton_Click(object sender, RoutedEventArgs e)
+    {
+        ClearSearch();
+        ShowVarious();
+    }
+
+    private void SubmitButton_Click(object sender, RoutedEventArgs e)
+    {
+        ClearSearch();
+        ShowSubmit();
+    }
+
+    private void ShowSubmit()
+    {
+        _view = "submit";
+        PageHeader.Visibility = Visibility.Collapsed;
+        ArtistHeroCard.Visibility = Visibility.Collapsed;
+        ReleasesSection.Visibility = Visibility.Collapsed;
+        VariousHeroCard.Visibility = Visibility.Collapsed;
+        TracksSection.Visibility = Visibility.Collapsed;
+        SubmitSection.Visibility = Visibility.Visible;
+        BuildLibrary();
+        UpdateNavSelection();
+    }
+
+    // ---------------------------------------------------------------- submissions
+
+    private async void SubmitGmailButton_Click(object sender, RoutedEventArgs e)
+    {
+        var errors = new List<string>();
+        string title = SubmitTitleBox.Text.Trim();
+        string artist = SubmitArtistBox.Text.Trim();
+        string type = SelectedText(SubmitTypeBox);
+        string genre = SelectedText(SubmitGenreBox);
+        string date = SubmitDatePicker.Date.ToString("d MMMM yyyy", CultureInfo.InvariantCulture);
+
+        if (title.Length == 0) errors.Add("Enter the track title.");
+        if (artist.Length == 0) errors.Add("Enter the artist name.");
+        if (type.Length == 0) errors.Add("Choose Single or Album.");
+        if (genre.Length == 0) errors.Add("Choose a genre.");
+
+        if (errors.Count > 0)
+        {
+            SubmitErrorPanel.Visibility = Visibility.Visible;
+            SubmitErrorText.Text = string.Join("\n", errors);
+            SubmitNextPanel.Visibility = Visibility.Collapsed;
+            return;
+        }
+        SubmitErrorPanel.Visibility = Visibility.Collapsed;
+
+        string subject = $"Music submission: {title} by {artist} ({type})";
+        string body =
+            "Hi CoboltStream team,\n\n" +
+            "I would like to submit my music for consideration.\n\n" +
+            $"Track title: {title}\n" +
+            $"Release type: {type}\n" +
+            $"Artist name: {artist}\n" +
+            $"Genre: {genre}\n" +
+            $"Release date: {date}\n\n" +
+            "Thanks,\n" +
+            artist;
+
+        string url = BuildGmailUrl(SubmissionInbox, subject, body);
+        SubmitLinkBox.Text = url;
+        SubmitPreviewBox.Text = $"To: {SubmissionInbox}\nSubject: {subject}\n\n{body}";
+        SubmitNextPanel.Visibility = Visibility.Visible;
+
+        bool opened = false;
+        try { opened = await Windows.System.Launcher.LaunchUriAsync(new Uri(url)); } catch { }
+        SubmitNextStatusText.Text = opened
+            ? "Gmail opened in your browser with this email filled in. Attach your cover art and MP3 file in Gmail, then click Send."
+            : "Could not open your browser. Copy the Gmail link below into your browser, then attach your cover art and MP3 file before you send.";
+    }
+
+    private async void OpenGmailAgainButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(SubmitLinkBox.Text)) return;
+        try { await Windows.System.Launcher.LaunchUriAsync(new Uri(SubmitLinkBox.Text)); } catch { }
+    }
+
+    private void CopyLinkButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(SubmitLinkBox.Text)) return;
+        try
+        {
+            var package = new DataPackage();
+            package.SetText(SubmitLinkBox.Text);
+            Clipboard.SetContent(package);
+        }
+        catch { }
+    }
+
+    private void SubmitText_Changed(object sender, TextChangedEventArgs e) => ClearSubmitMessages();
+
+    private void SubmitSelection_Changed(object sender, SelectionChangedEventArgs e) => ClearSubmitMessages();
+
+    private void SubmitDate_Changed(object sender, DatePickerValueChangedEventArgs args) => ClearSubmitMessages();
+
+    private void ClearSubmitMessages()
+    {
+        if (SubmitErrorPanel != null) SubmitErrorPanel.Visibility = Visibility.Collapsed;
+        if (SubmitNextPanel != null) SubmitNextPanel.Visibility = Visibility.Collapsed;
+    }
+
+    private static string SelectedText(ComboBox box) =>
+        (box.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "";
+
+    private static string BuildGmailUrl(string to, string subject, string body) =>
+        "https://mail.google.com/mail/?view=cm&fs=1" +
+        "&to=" + Uri.EscapeDataString(to) +
+        "&su=" + Uri.EscapeDataString(subject) +
+        "&body=" + Uri.EscapeDataString(body);
+
+    private void ArtistPlayAllButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_visible.Count > 0) PlayTrack(_visible[0], _visible);
+    }
+
+    private void ArtistShuffleButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_visible.Count == 0) return;
+        var random = new Random();
+        var shuffled = _visible.OrderBy(_ => random.Next()).ToList();
+        PlayTrack(shuffled[0], shuffled);
+    }
+
+    private void VariousPlayAllButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_visible.Count > 0) PlayTrack(_visible[0], _visible);
+    }
+
+    private void ReleasesNewestButton_Click(object sender, RoutedEventArgs e) => SetAlbumSort("newest");
+
+    private void ReleasesNameButton_Click(object sender, RoutedEventArgs e) => SetAlbumSort("name");
+
+    private void SetAlbumSort(string sort)
+    {
+        _albumSort = sort;
+        if (_view != "artist") return;
+        BuildAlbumsRow();
+        StylePill(ReleasesNewestButton, _albumSort == "newest");
+        StylePill(ReleasesNameButton, _albumSort == "name");
+    }
+
+    private void TracksNewestButton_Click(object sender, RoutedEventArgs e) => SetTrackSort("newest");
+
+    private void TracksNameButton_Click(object sender, RoutedEventArgs e) => SetTrackSort("name");
+
+    private void SetTrackSort(string sort)
+    {
+        if (_view == "various")
+        {
+            _variousSort = sort;
+            BuildGenreFilters();
+            ApplyVariousList();
+        }
+        else if (_view == "artist")
+        {
+            _trackSort = sort;
+            BuildGenreFilters();
+            ApplyArtistList();
+        }
+    }
+
+    private void ActiveAlbumChip_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedAlbum == null) return;
+        _selectedAlbum = null;
+        BuildAlbumsRow();
+        ApplyArtistList();
+        BuildLibrary();
+    }
+
+    private void WelcomeStartButton_Click(object sender, RoutedEventArgs e)
+    {
+        WelcomeOverlay.Visibility = Visibility.Collapsed;
+    }
+
+    private void ClearSearch()
+    {
+        if (!string.IsNullOrEmpty(SearchBox.Text)) SearchBox.Text = "";
+    }
+
+    private void SearchButton_Click(object sender, RoutedEventArgs e)
+    {
+        SearchBox.Focus(FocusState.Programmatic);
+    }
+
+    private void SearchBox_TextChanged(object sender, TextChangedEventArgs e) => ApplySearch();
+
+    private void TrackRow_Tapped(object sender, TappedRoutedEventArgs e)
+    {
+        if (sender is Border border && border.Tag is Track track)
+        {
+            PlayTrack(track, _visible);
+            e.Handled = true;
+        }
+    }
+
+    private void TrackRow_PointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is Border border) border.Background = HoverBrush;
+    }
+
+    private void TrackRow_PointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is Border border) border.Background = TransparentBrush;
+    }
+
+    private void PlayPauseButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_current == null)
+        {
+            var list = _visible.Count > 0 ? _visible : _tracks;
+            if (list.Count > 0) PlayTrack(list[0], list);
+            return;
+        }
+
+        if (_isPlaying)
+        {
+            _player.Pause();
+            _isPlaying = false;
+        }
+        else
+        {
+            _player.Play();
+            _isPlaying = true;
+        }
+        UpdateTransportUi();
+        UpdateRowStates();
+    }
+
+    private void PreviousButton_Click(object sender, RoutedEventArgs e) => PlayPrevious();
+
+    private void NextButton_Click(object sender, RoutedEventArgs e) => PlayNext();
+
+    private void VolumeSlider_ValueChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
+    {
+        if (double.IsNaN(e.NewValue)) return;
+        _player.Volume = Math.Clamp(e.NewValue / 100.0, 0.0, 1.0);
+    }
+
+    private void OnMediaButtonPressed(SystemMediaTransportControls sender, SystemMediaTransportControlsButtonPressedEventArgs args)
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            switch (args.Button)
+            {
+                case SystemMediaTransportControlsButton.Play:
+                    _player.Play();
+                    _isPlaying = true;
+                    UpdateTransportUi();
+                    UpdateRowStates();
+                    break;
+                case SystemMediaTransportControlsButton.Pause:
+                    _player.Pause();
+                    _isPlaying = false;
+                    UpdateTransportUi();
+                    UpdateRowStates();
+                    break;
+                case SystemMediaTransportControlsButton.Next:
+                    PlayNext();
+                    break;
+                case SystemMediaTransportControlsButton.Previous:
+                    PlayPrevious();
+                    break;
+            }
+        });
+    }
+
+    // ---------------------------------------------------------------- playback
+
+    private void PlayTrack(Track track, IEnumerable<Track>? queue = null)
+    {
+        var list = queue?.ToList() ?? _tracks;
+        if (list.Count == 0) list = _tracks;
+        if (!list.Any(t => t.Id == track.Id)) list = _tracks;
+        _queue = list;
+        _current = track;
+        LoadAndPlay(track);
+    }
+
+    private void LoadAndPlay(Track track)
+    {
+        try
+        {
+            _player.Source = MediaSource.CreateFromUri(new Uri(AbsoluteUrl(track.AudioUrl)));
+            _player.Play();
+            _isPlaying = true;
+            UpdatePlayerUi(track);
+            UpdateTransportUi();
+            UpdateRowStates();
+            UpdateMediaInfo(track);
+        }
+        catch (Exception ex)
+        {
+            SidebarStatusText.Text = "Playback error: " + ex.Message;
+            _isPlaying = false;
+            UpdateTransportUi();
+        }
+    }
+
+    private void PlayNext()
+    {
+        if (_queue.Count == 0) return;
+        int index = _current == null ? -1 : _queue.FindIndex(t => t.Id == _current.Id);
+        _current = _queue[(index + 1) % _queue.Count];
+        LoadAndPlay(_current);
+    }
+
+    private void PlayPrevious()
+    {
+        if (_queue.Count == 0) return;
+        int index = _current == null ? 0 : _queue.FindIndex(t => t.Id == _current.Id);
+        _current = _queue[(index - 1 + _queue.Count) % _queue.Count];
+        LoadAndPlay(_current);
+    }
+
+    private void UpdatePlayerUi(Track track)
+    {
+        PlayerTitle.Text = track.Title;
+        PlayerArtist.Text = string.IsNullOrEmpty(track.Artist) ? _artist : track.Artist;
+        PlayerCover.Background = CoverBrush(track);
+    }
+
+    private void UpdateTransportUi()
+    {
+        PlayPauseIcon.Glyph = _isPlaying ? "\uE769" : "\uE768";
+    }
+
+    private void UpdateMediaInfo(Track track)
+    {
+        try
+        {
+            var smtc = _player.SystemMediaTransportControls;
+            smtc.DisplayUpdater.Type = MediaPlaybackType.Music;
+            smtc.DisplayUpdater.MusicProperties.Title = track.Title;
+            smtc.DisplayUpdater.MusicProperties.Artist = string.IsNullOrEmpty(track.Artist) ? _artist : track.Artist;
+            smtc.DisplayUpdater.MusicProperties.AlbumTitle = track.Album;
+            smtc.DisplayUpdater.Thumbnail =
+                RandomAccessStreamReference.CreateFromUri(new Uri(AbsoluteUrl(track.Cover)));
+            smtc.DisplayUpdater.Update();
+        }
+        catch
+        {
+            // The media overlay is a bonus; playback still works without it.
+        }
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    private static string AbsoluteUrl(string value) =>
+        value.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? value : BaseUrl + value;
+
+    private static ImageBrush CoverBrush(Track track) => new()
+    {
+        ImageSource = new BitmapImage(new Uri(AbsoluteUrl(track.Cover))),
+        Stretch = Stretch.UniformToFill,
+    };
+
+    private static string FormatTime(int seconds)
+    {
+        var span = TimeSpan.FromSeconds(Math.Max(0, seconds));
+        return $"{(int)span.TotalMinutes}:{span.Seconds:00}";
+    }
+
+    private static string FormatTotal(IEnumerable<Track> tracks) => FormatTime(tracks.Sum(t => t.Duration));
+
+    private static SolidColorBrush Rgb(byte r, byte g, byte b, byte a = 255) =>
+        new(Color.FromArgb(a, r, g, b));
+}
+
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
+[JsonSerializable(typeof(Catalog))]
+[JsonSerializable(typeof(VariousArtistsFile))]
+internal sealed partial class CatalogJsonContext : JsonSerializerContext
+{
+}
+
+public sealed class VariousArtistsFile
+{
+    public List<Track>? Tracks { get; set; }
+}
+
+public sealed class Catalog
+{
+    public Profile? Profile { get; set; }
+    public List<Track>? Tracks { get; set; }
+}
+
+public sealed class Profile
+{
+    public string Name { get; set; } = "";
+    public string? Bio { get; set; }
+}
+
+public sealed class Track
+{
+    public string Id { get; set; } = "";
+    public string Title { get; set; } = "";
+    public string? Artist { get; set; }
+    public string Album { get; set; } = "";
+    public string Genre { get; set; } = "";
+    public int Duration { get; set; }
+    public string Cover { get; set; } = "";
+    public string AudioUrl { get; set; } = "";
+}
