@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.IO.Compression;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.UI.Text;
@@ -32,6 +33,32 @@ public sealed partial class MainPage : Page
     private static readonly string PlaylistFolder = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CoboltStreamWinUI");
     private static readonly string PlaylistPath = Path.Combine(PlaylistFolder, "playlists.json");
+    private static readonly string SessionPath = Path.Combine(PlaylistFolder, "session.json");
+
+    private const string UpdaterScript = """
+param(
+    [int]$ProcessId,
+    [string]$SourceDir,
+    [string]$TargetDir,
+    [string]$ExeName,
+    [string]$UpdateDir,
+    [string]$LogPath
+)
+$ErrorActionPreference = "Stop"
+try {
+    $running = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
+    if ($running) { try { $running.WaitForExit(30000) | Out-Null } catch { } }
+    Start-Sleep -Milliseconds 1200
+    Copy-Item -Path (Join-Path $SourceDir "*") -Destination $TargetDir -Recurse -Force
+    Start-Process -FilePath (Join-Path $TargetDir $ExeName) -WorkingDirectory $TargetDir
+    "Copied update from $SourceDir to $TargetDir and restarted $ExeName." | Set-Content -Path $LogPath -Encoding UTF8
+} catch {
+    ("Update failed: " + $_.Exception.Message) | Set-Content -Path $LogPath -Encoding UTF8
+}
+Start-Sleep -Milliseconds 1500
+try { Remove-Item -Path $UpdateDir -Recurse -Force -ErrorAction SilentlyContinue } catch { }
+try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } catch { }
+""";
 
     private static readonly SolidColorBrush WhiteBrush = Rgb(255, 255, 255, 255);
     private static readonly SolidColorBrush SecondaryBrush = Rgb(255, 255, 255, 0xA6);
@@ -64,6 +91,15 @@ public sealed partial class MainPage : Page
     private string _view = "artist";
     private Track? _current;
     private string? _updateUrl;
+    private string? _updateAssetUrl;
+    private string? _updateTag;
+    private bool _updateBusy;
+    private bool _updateFallback;
+    private string _repeatMode = "off";
+    private double _pendingSeekSeconds = -1;
+    private PlayerSession? _session;
+    private bool _sessionRestored;
+    private readonly DispatcherTimer _sessionTimer;
     private bool _isPlaying;
     private bool _loaded;
 
@@ -73,7 +109,8 @@ public sealed partial class MainPage : Page
 
         _player.AutoPlay = true;
         _player.Volume = 0.8;
-        _player.MediaEnded += (_, _) => DispatcherQueue.TryEnqueue(PlayNext);
+        _player.MediaEnded += (_, _) => DispatcherQueue.TryEnqueue(OnTrackEnded);
+        _player.MediaOpened += (_, _) => DispatcherQueue.TryEnqueue(ApplyPendingSeek);
         _player.SystemMediaTransportControls.IsEnabled = true;
         _player.SystemMediaTransportControls.IsPlayEnabled = true;
         _player.SystemMediaTransportControls.IsPauseEnabled = true;
@@ -83,11 +120,18 @@ public sealed partial class MainPage : Page
 
         SubmitDatePicker.Date = DateTimeOffset.Now;
 
+        _sessionTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+        _sessionTimer.Tick += (_, _) => { if (_current != null) SaveSession(); };
+        _sessionTimer.Start();
+
         LoadPlaylists();
+        LoadSession();
+        UpdateRepeatUi();
         PlaylistStorageText.Text = "Saved on this PC only: " + PlaylistPath;
 
         Loaded += async (_, _) =>
         {
+            if (App.MainAppWindow != null) App.MainAppWindow.Closed += (_, _) => SaveSession();
             await LoadCatalogAsync();
             _ = CheckForUpdatesAsync();
         };
@@ -115,6 +159,15 @@ public sealed partial class MainPage : Page
             if (string.IsNullOrWhiteSpace(release.HtmlUrl)) return;
 
             _updateUrl = release.HtmlUrl;
+            _updateTag = tag;
+            var asset = release.Assets?.FirstOrDefault(a =>
+                !string.IsNullOrWhiteSpace(a.BrowserDownloadUrl)
+                && (a.Name ?? "").EndsWith(".zip", StringComparison.OrdinalIgnoreCase));
+            _updateAssetUrl = asset?.BrowserDownloadUrl;
+            UpdateDownloadButton.Content = string.IsNullOrEmpty(_updateAssetUrl) ? "Open release page" : "Update now";
+            AutomationProperties.SetName(UpdateDownloadButton,
+                string.IsNullOrEmpty(_updateAssetUrl) ? "Open release page" : "Install update");
+            AutoUpdateButton_Reset();
             string currentText = $"{current.Major}.{current.Minor}.{Math.Max(0, current.Build)}";
             UpdateNoticeText.Text = $"Version {tag} is available. You have {currentText}.";
             UpdateNotice.Visibility = Visibility.Visible;
@@ -130,10 +183,89 @@ public sealed partial class MainPage : Page
 
     private static bool IsNewer(Version latest, Version current) => latest > current;
 
+    private void AutoUpdateButton_Reset()
+    {
+        _updateBusy = false;
+        _updateFallback = false;
+        UpdateDownloadButton.IsEnabled = true;
+    }
+
     private async void UpdateDownloadButton_Click(object sender, RoutedEventArgs e)
     {
-        if (string.IsNullOrEmpty(_updateUrl)) return;
-        try { await Windows.System.Launcher.LaunchUriAsync(new Uri(_updateUrl)); } catch { }
+        if (_updateBusy) return;
+        if (_updateFallback || string.IsNullOrEmpty(_updateAssetUrl))
+        {
+            if (string.IsNullOrEmpty(_updateUrl)) return;
+            try { await Windows.System.Launcher.LaunchUriAsync(new Uri(_updateUrl)); } catch { }
+            return;
+        }
+
+        _updateBusy = true;
+        UpdateDownloadButton.IsEnabled = false;
+        try
+        {
+            SaveSession();
+            string updateRoot = Path.Combine(PlaylistFolder, "update");
+            if (Directory.Exists(updateRoot)) Directory.Delete(updateRoot, true);
+            Directory.CreateDirectory(updateRoot);
+            string zipPath = Path.Combine(updateRoot, "update.zip");
+            string extractDir = Path.Combine(updateRoot, "new");
+
+            UpdateNoticeText.Text = $"Downloading version {_updateTag}...";
+            using (var response = await _http.GetAsync(_updateAssetUrl, HttpCompletionOption.ResponseHeadersRead))
+            {
+                response.EnsureSuccessStatusCode();
+                await using var input = await response.Content.ReadAsStreamAsync();
+                await using var output = File.Create(zipPath);
+                await input.CopyToAsync(output);
+            }
+
+            UpdateNoticeText.Text = $"Unpacking version {_updateTag}...";
+            ZipFile.ExtractToDirectory(zipPath, extractDir);
+            string exeName = Path.GetFileName(Environment.ProcessPath ?? "CoboltStreamWinUI.exe");
+            string? newExe = Directory.GetFiles(extractDir, exeName, SearchOption.AllDirectories)
+                .OrderBy(p => p.Length)
+                .FirstOrDefault();
+            if (newExe == null) throw new InvalidOperationException($"The update file does not contain {exeName}.");
+            string newDir = Path.GetDirectoryName(newExe)!;
+            string appDir = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (string.IsNullOrEmpty(appDir) || !Directory.Exists(appDir))
+                throw new InvalidOperationException("Could not find the app folder.");
+
+            string scriptPath = Path.Combine(Path.GetTempPath(), $"coboltstream-update-{Guid.NewGuid():N}.ps1");
+            File.WriteAllText(scriptPath, UpdaterScript);
+            var psi = new ProcessStartInfo
+            {
+                FileName = "powershell.exe",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden,
+            };
+            foreach (var arg in new[]
+            {
+                "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", scriptPath,
+                "-ProcessId", Environment.ProcessId.ToString(),
+                "-SourceDir", newDir,
+                "-TargetDir", appDir,
+                "-ExeName", exeName,
+                "-UpdateDir", updateRoot,
+                "-LogPath", Path.Combine(PlaylistFolder, "update.log"),
+            }) psi.ArgumentList.Add(arg);
+            Process.Start(psi);
+
+            UpdateNoticeText.Text = $"Version {_updateTag} is downloaded. Restarting to finish the update...";
+            await Task.Delay(1000);
+            Application.Current.Exit();
+        }
+        catch (Exception ex)
+        {
+            _updateBusy = false;
+            _updateFallback = true;
+            UpdateDownloadButton.IsEnabled = true;
+            UpdateDownloadButton.Content = "Open release page";
+            AutomationProperties.SetName(UpdateDownloadButton, "Open release page");
+            UpdateNoticeText.Text = $"Could not install the update. {ex.Message} Open the release page and update by hand.";
+        }
     }
 
     // ---------------------------------------------------------------- catalog
@@ -207,6 +339,7 @@ public sealed partial class MainPage : Page
             }
 
             ShowArtist();
+            RestoreSession();
         }
         catch (Exception ex)
         {
@@ -939,11 +1072,40 @@ public sealed partial class MainPage : Page
         }
         UpdateTransportUi();
         UpdateRowStates();
+        SaveSession();
     }
 
     private void PreviousButton_Click(object sender, RoutedEventArgs e) => PlayPrevious();
 
     private void NextButton_Click(object sender, RoutedEventArgs e) => PlayNext();
+
+    private void RepeatButton_Click(object sender, RoutedEventArgs e)
+    {
+        string next = _repeatMode == "off" ? "all" : _repeatMode == "all" ? "one" : "off";
+        SetRepeatMode(next, true);
+    }
+
+    private static string NormalizeRepeat(string? mode) => mode is "all" or "one" ? mode : "off";
+
+    private void SetRepeatMode(string mode, bool save)
+    {
+        _repeatMode = NormalizeRepeat(mode);
+        UpdateRepeatUi();
+        if (save) SaveSession();
+    }
+
+    private void UpdateRepeatUi()
+    {
+        string label = _repeatMode == "one" ? "Repeat: one song"
+            : _repeatMode == "all" ? "Repeat: all songs"
+            : "Repeat: off";
+        bool on = _repeatMode != "off";
+        RepeatIcon.Glyph = _repeatMode == "one" ? "\uE8ED" : "\uE8EE";
+        RepeatIcon.Foreground = on ? AccentTextBrush : SecondaryBrush;
+        RepeatButton.Background = on ? AccentSoftBrush : TransparentBrush;
+        ToolTipService.SetToolTip(RepeatButton, label);
+        AutomationProperties.SetName(RepeatButton, label);
+    }
 
     private void VolumeSlider_ValueChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
     {
@@ -962,12 +1124,14 @@ public sealed partial class MainPage : Page
                     _isPlaying = true;
                     UpdateTransportUi();
                     UpdateRowStates();
+                    SaveSession();
                     break;
                 case SystemMediaTransportControlsButton.Pause:
                     _player.Pause();
                     _isPlaying = false;
                     UpdateTransportUi();
                     UpdateRowStates();
+                    SaveSession();
                     break;
                 case SystemMediaTransportControlsButton.Next:
                     PlayNext();
@@ -991,24 +1155,66 @@ public sealed partial class MainPage : Page
         LoadAndPlay(track);
     }
 
-    private void LoadAndPlay(Track track)
+    private void LoadAndPlay(Track track, bool autoplay = true, double startSeconds = -1)
     {
         try
         {
+            _pendingSeekSeconds = autoplay ? -1 : startSeconds;
+            _player.AutoPlay = autoplay;
+            if (!autoplay) _player.Pause();
             _player.Source = MediaSource.CreateFromUri(new Uri(AbsoluteUrl(track.AudioUrl)));
-            _player.Play();
-            _isPlaying = true;
+            if (autoplay) _player.Play();
+            _isPlaying = autoplay;
             UpdatePlayerUi(track);
             UpdateTransportUi();
             UpdateRowStates();
             UpdateMediaInfo(track);
+            SaveSession();
         }
         catch (Exception ex)
         {
             SidebarStatusText.Text = "Playback error: " + ex.Message;
             _isPlaying = false;
+            _pendingSeekSeconds = -1;
             UpdateTransportUi();
         }
+    }
+
+    private void ApplyPendingSeek()
+    {
+        if (_pendingSeekSeconds < 0) return;
+        double seconds = _pendingSeekSeconds;
+        _pendingSeekSeconds = -1;
+        try { _player.PlaybackSession.Position = TimeSpan.FromSeconds(seconds); } catch { }
+    }
+
+    private void OnTrackEnded()
+    {
+        if (_repeatMode == "one" && _current != null)
+        {
+            try
+            {
+                _player.PlaybackSession.Position = TimeSpan.Zero;
+                _player.Play();
+                _isPlaying = true;
+                UpdateTransportUi();
+                UpdateRowStates();
+                return;
+            }
+            catch { }
+        }
+        if (_queue.Count == 0) return;
+        int index = _current == null ? -1 : _queue.FindIndex(t => t.Id == _current.Id);
+        if (_repeatMode != "all" && index >= 0 && index == _queue.Count - 1)
+        {
+            _player.Pause();
+            _isPlaying = false;
+            UpdateTransportUi();
+            UpdateRowStates();
+            SaveSession();
+            return;
+        }
+        PlayNext();
     }
 
     private void PlayNext()
@@ -1037,6 +1243,15 @@ public sealed partial class MainPage : Page
     private void UpdateTransportUi()
     {
         PlayPauseIcon.Glyph = _isPlaying ? "\uE769" : "\uE768";
+        try
+        {
+            _player.SystemMediaTransportControls.PlaybackStatus =
+                _isPlaying ? MediaPlaybackStatus.Playing : MediaPlaybackStatus.Paused;
+        }
+        catch
+        {
+            // The media keys still work when the status update is unavailable.
+        }
     }
 
     private void UpdateMediaInfo(Track track)
@@ -1055,6 +1270,96 @@ public sealed partial class MainPage : Page
         catch
         {
             // The media overlay is a bonus; playback still works without it.
+        }
+    }
+
+    // ---------------------------------------------------------------- session
+
+    private void LoadSession()
+    {
+        _session = null;
+        try
+        {
+            if (!File.Exists(SessionPath)) return;
+            _session = JsonSerializer.Deserialize(File.ReadAllText(SessionPath), CatalogJsonContext.Default.PlayerSession);
+        }
+        catch
+        {
+            // A damaged session file must not stop the app; start fresh.
+            _session = null;
+        }
+    }
+
+    private Track? ResolveTrackById(string id)
+    {
+        var live = AllTracks().FirstOrDefault(t => t.Id == id);
+        if (live != null) return live;
+        foreach (var playlist in _playlists)
+        {
+            var item = playlist.Tracks.FirstOrDefault(x => x.TrackId == id);
+            if (item != null) return ResolvePlaylistTrack(item);
+        }
+        return null;
+    }
+
+    private void RestoreSession()
+    {
+        if (_sessionRestored || _session == null || !_loaded) return;
+        _sessionRestored = true;
+        var session = _session;
+
+        SetRepeatMode(NormalizeRepeat(session.RepeatMode), false);
+        if (!string.IsNullOrEmpty(session.SelectedPlaylistId) && _playlists.Any(p => p.Id == session.SelectedPlaylistId))
+            _selectedPlaylistId = session.SelectedPlaylistId;
+
+        if (string.IsNullOrEmpty(session.CurrentTrackId)) return;
+        var current = ResolveTrackById(session.CurrentTrackId!);
+        if (current == null) return;
+
+        var queue = new List<Track>();
+        foreach (var id in session.QueueIds ?? new List<string>())
+        {
+            var track = string.IsNullOrEmpty(id) ? null : ResolveTrackById(id);
+            if (track != null && queue.All(t => t.Id != track.Id)) queue.Add(track);
+        }
+        if (queue.Count == 0 || queue.All(t => t.Id != current.Id)) queue = _tracks.ToList();
+        _queue = queue;
+        _current = current;
+
+        if (session.View == "playlists" && _playlists.Count > 0) ShowPlaylists();
+
+        double start = Math.Clamp(session.PositionSeconds, 0, Math.Max(0, current.Duration));
+        LoadAndPlay(current, autoplay: false, startSeconds: start);
+    }
+
+    private void SaveSession()
+    {
+        try
+        {
+            Directory.CreateDirectory(PlaylistFolder);
+            double position = 0;
+            if (_current != null)
+            {
+                try { position = _player.PlaybackSession.Position.TotalSeconds; } catch { }
+                if (position <= 0 && _pendingSeekSeconds > 0) position = _pendingSeekSeconds;
+            }
+            var session = new PlayerSession
+            {
+                CurrentTrackId = _current?.Id,
+                QueueIds = _queue.Select(t => t.Id).ToList(),
+                PositionSeconds = position,
+                View = _view,
+                SelectedPlaylistId = _selectedPlaylistId,
+                RepeatMode = _repeatMode,
+            };
+            string json = JsonSerializer.Serialize(session, CatalogJsonContext.Default.PlayerSession);
+            string temp = SessionPath + ".tmp";
+            File.WriteAllText(temp, json);
+            File.Move(temp, SessionPath, true);
+        }
+        catch
+        {
+            // Saving the session is optional; playback still works without it.
         }
     }
 
@@ -1405,7 +1710,8 @@ public sealed partial class MainPage : Page
 [JsonSerializable(typeof(Catalog))]
 [JsonSerializable(typeof(VariousArtistsFile))]
 [JsonSerializable(typeof(GitHubRelease))]
-[JsonSerializable(typeof(PlaylistFile))]
+    [JsonSerializable(typeof(PlaylistFile))]
+[JsonSerializable(typeof(PlayerSession))]
 internal sealed partial class CatalogJsonContext : JsonSerializerContext
 {
 }
@@ -1443,6 +1749,28 @@ public sealed class GitHubRelease
 
     [JsonPropertyName("html_url")]
     public string? HtmlUrl { get; set; }
+
+    [JsonPropertyName("assets")]
+    public List<GitHubReleaseAsset>? Assets { get; set; }
+}
+
+public sealed class GitHubReleaseAsset
+{
+    [JsonPropertyName("name")]
+    public string? Name { get; set; }
+
+    [JsonPropertyName("browser_download_url")]
+    public string? BrowserDownloadUrl { get; set; }
+}
+
+public sealed class PlayerSession
+{
+    public string? CurrentTrackId { get; set; }
+    public List<string> QueueIds { get; set; } = new();
+    public double PositionSeconds { get; set; }
+    public string View { get; set; } = "";
+    public string? SelectedPlaylistId { get; set; }
+    public string RepeatMode { get; set; } = "off";
 }
 
 public sealed class VariousArtistsFile

@@ -174,8 +174,8 @@
                                 <TextBlock x:Name="UpdateNoticeText" Text="" FontSize="13"
                                            TextWrapping="Wrap" VerticalAlignment="Center" />
                             </StackPanel>
-                            <Button Grid.Column="1" x:Name="UpdateDownloadButton" Content="Download"
-                                    Click="UpdateDownloadButton_Click" AutomationProperties.Name="Download update" />
+                            <Button Grid.Column="1" x:Name="UpdateDownloadButton" Content="Update now"
+                                    Click="UpdateDownloadButton_Click" AutomationProperties.Name="Install update" />
                         </Grid>
                     </Border>
 
@@ -659,6 +659,10 @@
                         <Button Style="{StaticResource IconButtonStyle}" Click="NextButton_Click"
                                 ToolTipService.ToolTip="Next" AutomationProperties.Name="Next">
                             <FontIcon Glyph="&#xE893;" FontSize="14" />
+                        </Button>
+                        <Button x:Name="RepeatButton" Style="{StaticResource IconButtonStyle}" Click="RepeatButton_Click"
+                                ToolTipService.ToolTip="Repeat: off" AutomationProperties.Name="Repeat: off">
+                            <FontIcon x:Name="RepeatIcon" Glyph="&#xE8EE;" FontSize="14" />
                         </Button>
                     </StackPanel>
 
