@@ -111,6 +111,9 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
         _player.Volume = 0.8;
         _player.MediaEnded += (_, _) => DispatcherQueue.TryEnqueue(OnTrackEnded);
         _player.MediaOpened += (_, _) => DispatcherQueue.TryEnqueue(ApplyPendingSeek);
+        // Turn off the player's own media panel handling. It ignores our button
+        // flags and title, so the media panel is controlled by hand below.
+        _player.CommandManager.IsEnabled = false;
         _player.SystemMediaTransportControls.IsEnabled = true;
         _player.SystemMediaTransportControls.IsPlayEnabled = true;
         _player.SystemMediaTransportControls.IsPauseEnabled = true;
@@ -121,7 +124,7 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
         SubmitDatePicker.Date = DateTimeOffset.Now;
 
         _sessionTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
-        _sessionTimer.Tick += (_, _) => { if (_current != null) SaveSession(); };
+        _sessionTimer.Tick += (_, _) => { if (_current != null) { UpdateTimeline(); SaveSession(); } };
         _sessionTimer.Start();
 
         LoadPlaylists();
@@ -1120,6 +1123,12 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
             switch (args.Button)
             {
                 case SystemMediaTransportControlsButton.Play:
+                    if (_current == null)
+                    {
+                        var list = _visible.Count > 0 ? _visible : _tracks;
+                        if (list.Count > 0) PlayTrack(list[0], list);
+                        break;
+                    }
                     _player.Play();
                     _isPlaying = true;
                     UpdateTransportUi();
@@ -1186,6 +1195,7 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
         double seconds = _pendingSeekSeconds;
         _pendingSeekSeconds = -1;
         try { _player.PlaybackSession.Position = TimeSpan.FromSeconds(seconds); } catch { }
+        UpdateTimeline();
     }
 
     private void OnTrackEnded()
@@ -1251,6 +1261,35 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
         catch
         {
             // The media keys still work when the status update is unavailable.
+        }
+        UpdateTimeline();
+    }
+
+    private void UpdateTimeline()
+    {
+        try
+        {
+            if (_current == null) return;
+            var playback = _player.PlaybackSession;
+            double duration = playback.NaturalDuration.TotalSeconds;
+            if (duration <= 0) duration = _current.Duration;
+            if (duration <= 0) return;
+            double position = playback.Position.TotalSeconds;
+            if (position <= 0 && _pendingSeekSeconds > 0) position = _pendingSeekSeconds;
+            position = Math.Clamp(position, 0, duration);
+            _player.SystemMediaTransportControls.UpdateTimelineProperties(
+                new SystemMediaTransportControlsTimelineProperties
+                {
+                    StartTime = TimeSpan.Zero,
+                    MinSeekTime = TimeSpan.Zero,
+                    MaxSeekTime = TimeSpan.FromSeconds(duration),
+                    EndTime = TimeSpan.FromSeconds(duration),
+                    Position = TimeSpan.FromSeconds(position),
+                });
+        }
+        catch
+        {
+            // The timeline is a bonus; playback still works without it.
         }
     }
 
