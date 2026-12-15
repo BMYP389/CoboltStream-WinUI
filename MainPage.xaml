@@ -374,6 +374,13 @@
                         </ScrollViewer>
 
                         <StackPanel x:Name="PlaylistToolsPanel" Orientation="Horizontal" Spacing="8">
+                            <Button x:Name="PlaylistShuffleButton" Click="PlaylistShuffleButton_Click"
+                                    AutomationProperties.Name="Shuffle playlist" ToolTipService.ToolTip="Play the playlist in random order">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <FontIcon Glyph="&#xE8B1;" FontSize="13" />
+                                    <TextBlock Text="Shuffle" FontWeight="SemiBold" />
+                                </StackPanel>
+                            </Button>
                             <Button x:Name="PlaylistPlayAllButton" Style="{StaticResource AccentButtonStyle}"
                                     Click="PlaylistPlayAllButton_Click" AutomationProperties.Name="Play playlist">
                                 <StackPanel Orientation="Horizontal" Spacing="8">

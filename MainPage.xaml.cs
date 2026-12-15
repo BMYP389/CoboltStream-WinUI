@@ -1236,6 +1236,7 @@ public sealed partial class MainPage : Page
         }
         var items = playlist!.Tracks.Select(ResolvePlaylistTrack).ToList();
         PlaylistPlayAllButton.IsEnabled = items.Count > 0;
+        PlaylistShuffleButton.IsEnabled = items.Count > 0;
         ApplyList(items, playlist.Name,
             $"Saved on this PC only  ·  {items.Count} song{(items.Count == 1 ? "" : "s")} in alphabetical order");
         EmptyText.Text = "No songs in this playlist yet. Use the + button on any track to add songs.";
@@ -1319,6 +1320,14 @@ public sealed partial class MainPage : Page
     private void PlaylistPlayAllButton_Click(object sender, RoutedEventArgs e)
     {
         if (_view == "playlists" && _visible.Count > 0) PlayTrack(_visible[0], _visible);
+    }
+
+    private void PlaylistShuffleButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_view != "playlists" || _visible.Count == 0) return;
+        var random = new Random();
+        var shuffled = _visible.OrderBy(_ => random.Next()).ToList();
+        PlayTrack(shuffled[0], shuffled);
     }
 
     private async void DeletePlaylistButton_Click(object sender, RoutedEventArgs e)
