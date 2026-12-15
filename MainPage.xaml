@@ -40,7 +40,7 @@
 
                     <!-- Navigation (colored icon tiles are Windows app only) -->
                     <Button x:Name="ArtistButton" Style="{StaticResource NavItemStyle}" Click="ArtistButton_Click"
-                            AutomationProperties.Name="I AM P389">
+                            AutomationProperties.Name="P389">
                         <StackPanel Orientation="Horizontal" Spacing="10">
                             <Border Width="26" Height="26" CornerRadius="7">
                                 <Border.Background>
@@ -52,7 +52,7 @@
                                 <FontIcon Glyph="&#xE80F;" FontSize="13" Foreground="White"
                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
                             </Border>
-                            <TextBlock x:Name="ArtistNavText" Text="I AM P389" FontSize="14" FontWeight="SemiBold"
+                            <TextBlock x:Name="ArtistNavText" Text="P389" FontSize="14" FontWeight="SemiBold"
                                        VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
@@ -166,7 +166,7 @@
                         </StackPanel>
                     </Border>
 
-                    <!-- Artist page hero (I AM P389) -->
+                    <!-- Artist page hero (P389) -->
                     <Border x:Name="ArtistHeroCard" Visibility="Collapsed" CornerRadius="16"
                             BorderBrush="{StaticResource HairlineBrush}" BorderThickness="1" Padding="20">
                         <Border.Background>
@@ -193,7 +193,7 @@
                                     <TextBlock Text="INDEPENDENT ARTIST" FontSize="10.5" FontWeight="SemiBold"
                                                CharacterSpacing="70" Foreground="{StaticResource AccentTextBrush}" />
                                 </Border>
-                                <TextBlock x:Name="ArtistNameText" Text="I AM P389" FontSize="30" FontWeight="Bold"
+                                <TextBlock x:Name="ArtistNameText" Text="P389" FontSize="30" FontWeight="Bold"
                                            TextTrimming="CharacterEllipsis" />
                                 <TextBlock x:Name="ArtistBioText" FontSize="13"
                                            Foreground="{StaticResource SecondaryTextBrush}"
@@ -350,7 +350,7 @@
                                     <StackPanel Grid.Column="1" Spacing="6">
                                         <TextBlock Text="ARTIST NAME *" FontSize="11" FontWeight="SemiBold" CharacterSpacing="50"
                                                    Foreground="{StaticResource SecondaryTextBrush}" />
-                                        <TextBox x:Name="SubmitArtistBox" PlaceholderText="e.g. I AM P389"
+                                        <TextBox x:Name="SubmitArtistBox" PlaceholderText="e.g. P389"
                                                  TextChanged="SubmitText_Changed" AutomationProperties.Name="Artist name" />
                                     </StackPanel>
 
@@ -591,7 +591,7 @@
                             <FontIcon Glyph="&#xE80F;" FontSize="18"
                                       Foreground="{StaticResource AccentTextBrush}" VerticalAlignment="Center" />
                             <StackPanel Spacing="1">
-                                <TextBlock x:Name="WelcomeArtistTitle" Text="I AM P389" FontSize="13.5" FontWeight="SemiBold" />
+                                <TextBlock x:Name="WelcomeArtistTitle" Text="P389" FontSize="13.5" FontWeight="SemiBold" />
                                 <TextBlock Text="Artist page with releases and every track."
                                            FontSize="12" Foreground="{StaticResource SecondaryTextBrush}" />
                             </StackPanel>

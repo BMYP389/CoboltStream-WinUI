@@ -43,7 +43,7 @@ public sealed partial class MainPage : Page
     private List<Track> _various = new();
     private List<Track> _visible = new();
     private List<Track> _queue = new();
-    private string _artist = "I AM P389";
+    private string _artist = "P389";
     private string _bio = FallbackBio;
     private string _genre = "All";
     private string _trackSort = "newest";
@@ -102,7 +102,7 @@ public sealed partial class MainPage : Page
             sw.Stop();
 
             _tracks = catalog.Tracks ?? new List<Track>();
-            _artist = string.IsNullOrWhiteSpace(catalog.Profile?.Name) ? "I AM P389" : catalog.Profile!.Name;
+            _artist = string.IsNullOrWhiteSpace(catalog.Profile?.Name) ? "P389" : catalog.Profile!.Name;
             _bio = string.IsNullOrWhiteSpace(catalog.Profile?.Bio) ? FallbackBio : catalog.Profile!.Bio!;
             _various = new List<Track>();
             if (variousJson != null)
