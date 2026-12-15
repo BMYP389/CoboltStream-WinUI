@@ -49,6 +49,8 @@ public sealed partial class MainPage : Page
     private string _trackSort = "newest";
     private string _variousGenre = "All";
     private string _variousSort = "newest";
+    private string _allGenre = "All";
+    private string _allSort = "newest";
     private string _albumSort = "newest";
     private string? _selectedAlbum;
     private string _view = "artist";
@@ -117,6 +119,7 @@ public sealed partial class MainPage : Page
             }
             _genre = "All";
             _variousGenre = "All";
+            _allGenre = "All";
             _selectedAlbum = null;
 
             var avatar = new BitmapImage(new Uri(AvatarUrl));
@@ -174,7 +177,6 @@ public sealed partial class MainPage : Page
         BuildAlbumsRow();
         BuildGenreFilters();
         ApplyArtistList();
-        BuildLibrary();
         UpdateNavSelection();
     }
 
@@ -216,8 +218,38 @@ public sealed partial class MainPage : Page
         SubmitSection.Visibility = Visibility.Collapsed;
         BuildGenreFilters();
         ApplyVariousList();
-        BuildLibrary();
         UpdateNavSelection();
+    }
+
+    private void ShowAllTracks()
+    {
+        if (!_loaded) return;
+        _view = "all";
+        _selectedAlbum = null;
+        PageHeader.Visibility = Visibility.Collapsed;
+        ArtistHeroCard.Visibility = Visibility.Collapsed;
+        ReleasesSection.Visibility = Visibility.Collapsed;
+        VariousHeroCard.Visibility = Visibility.Collapsed;
+        SubmitSection.Visibility = Visibility.Collapsed;
+        BuildGenreFilters();
+        ApplyAllList();
+        UpdateNavSelection();
+    }
+
+    private List<Track> AllTracks() => _tracks.Concat(_various)
+        .GroupBy(t => t.Id)
+        .Select(g => g.First())
+        .ToList();
+
+    private void ApplyAllList()
+    {
+        IEnumerable<Track> query = AllTracks();
+        if (_allGenre != "All") query = query.Where(t => t.Genre == _allGenre);
+        var items = _allSort == "name"
+            ? query.OrderBy(t => t.Title, StringComparer.OrdinalIgnoreCase).ToList()
+            : query.OrderByDescending(CreatedAt).ToList();
+        ApplyList(items, "All Tracks", $"Every track from {_artist} and Various Artists.");
+        EmptyText.Text = "No tracks match.";
     }
 
     private void ApplyVariousList()
@@ -234,8 +266,8 @@ public sealed partial class MainPage : Page
     private void BuildGenreFilters()
     {
         GenrePanel.Children.Clear();
-        var source = _view == "various" ? _various : _tracks;
-        string current = _view == "various" ? _variousGenre : _genre;
+        var source = _view == "various" ? _various : _view == "all" ? AllTracks() : _tracks;
+        string current = _view == "various" ? _variousGenre : _view == "all" ? _allGenre : _genre;
         var genres = new List<string> { "All" };
         genres.AddRange(source.Select(t => t.Genre).Where(g => !string.IsNullOrWhiteSpace(g)).Distinct());
         foreach (string genre in genres)
@@ -257,11 +289,17 @@ public sealed partial class MainPage : Page
                     BuildGenreFilters();
                     ApplyArtistList();
                 }
+                else if (_view == "all")
+                {
+                    _allGenre = g;
+                    BuildGenreFilters();
+                    ApplyAllList();
+                }
             };
             GenrePanel.Children.Add(pill);
         }
 
-        string sort = _view == "various" ? _variousSort : _trackSort;
+        string sort = _view == "various" ? _variousSort : _view == "all" ? _allSort : _trackSort;
         StylePill(TracksNewestButton, sort == "newest");
         StylePill(TracksNameButton, sort == "name");
     }
@@ -342,7 +380,6 @@ public sealed partial class MainPage : Page
         _selectedAlbum = _selectedAlbum == album ? null : album;
         BuildAlbumsRow();
         ApplyArtistList();
-        BuildLibrary();
     }
 
     private void ApplySearch()
@@ -376,7 +413,6 @@ public sealed partial class MainPage : Page
             .ToList();
         ApplyList(matches, "Tracks", "Results from all pages of the catalog.");
         EmptyText.Text = "No tracks match.";
-        BuildLibrary();
         UpdateNavSelection();
     }
 
@@ -390,7 +426,7 @@ public sealed partial class MainPage : Page
         TracksHeading.Text = heading;
         TracksSubheading.Text = subheading;
         TracksCount.Text = $"{items.Count} track{(items.Count == 1 ? "" : "s")}";
-        FiltersPanel.Visibility = _view == "artist" || _view == "various" ? Visibility.Visible : Visibility.Collapsed;
+        FiltersPanel.Visibility = _view == "artist" || _view == "various" || _view == "all" ? Visibility.Visible : Visibility.Collapsed;
         bool empty = items.Count == 0;
         EmptyText.Visibility = empty && _view != "various" ? Visibility.Visible : Visibility.Collapsed;
         VariousEmptyPanel.Visibility = empty && _view == "various" ? Visibility.Visible : Visibility.Collapsed;
@@ -431,9 +467,22 @@ public sealed partial class MainPage : Page
             TextTrimming = TextTrimming.CharacterEllipsis,
         };
 
-        string subLine = _view == "various"
-            ? $"{(string.IsNullOrEmpty(t.Artist) ? "Various Artist" : t.Artist)}  ·  {(string.IsNullOrEmpty(t.Album) ? "Single" : t.Album)}"
-            : $"{t.Album}  ·  {t.Genre}";
+        string subLine;
+        if (_view == "various")
+        {
+            subLine = $"{(string.IsNullOrEmpty(t.Artist) ? "Various Artist" : t.Artist)}  ·  {(string.IsNullOrEmpty(t.Album) ? "Single" : t.Album)}";
+        }
+        else if (_view == "all")
+        {
+            string artistName = string.IsNullOrEmpty(t.Artist)
+                ? (_tracks.Any(x => x.Id == t.Id) ? _artist : "Various Artist")
+                : t.Artist;
+            subLine = $"{artistName}  ·  {(string.IsNullOrEmpty(t.Album) ? "Single" : t.Album)}";
+        }
+        else
+        {
+            subLine = $"{t.Album}  ·  {t.Genre}";
+        }
         var sub = new TextBlock
         {
             Text = subLine,
@@ -509,6 +558,7 @@ public sealed partial class MainPage : Page
     {
         ArtistButton.Background = _view == "artist" ? AccentSoftBrush : TransparentBrush;
         VariousArtistsButton.Background = _view == "various" ? AccentSoftBrush : TransparentBrush;
+        AllTracksButton.Background = _view == "all" ? AccentSoftBrush : TransparentBrush;
         SubmitButton.Background = _view == "submit" ? AccentSoftBrush : TransparentBrush;
     }
 
@@ -540,91 +590,6 @@ public sealed partial class MainPage : Page
         return long.TryParse(digits, out long value) ? value : 0;
     }
 
-    // ---------------------------------------------------------------- library
-
-    private void BuildLibrary()
-    {
-        LibraryPanel.Children.Clear();
-        LibraryPanel.Children.Add(MakeLibraryItem("All tracks", null, null));
-        foreach (string album in _tracks.Select(t => t.Album).Distinct())
-        {
-            LibraryPanel.Children.Add(MakeLibraryItem(album, album, _tracks.First(t => t.Album == album)));
-        }
-    }
-
-    private Button MakeLibraryItem(string label, string? album, Track? coverTrack)
-    {
-        bool selected = album == null
-            ? _view == "artist" && _selectedAlbum == null
-            : _view == "artist" && _selectedAlbum == album;
-
-        Border art;
-        if (coverTrack != null)
-        {
-            art = new Border
-            {
-                Width = 28,
-                Height = 28,
-                CornerRadius = new CornerRadius(6),
-                Background = CoverBrush(coverTrack),
-            };
-        }
-        else
-        {
-            art = new Border
-            {
-                Width = 28,
-                Height = 28,
-                CornerRadius = new CornerRadius(6),
-                Background = new LinearGradientBrush
-                {
-                    StartPoint = new Windows.Foundation.Point(0, 0),
-                    EndPoint = new Windows.Foundation.Point(1, 1),
-                    GradientStops =
-                    {
-                        new GradientStop { Color = Color.FromArgb(255, 0x2F, 0x6B, 0xFF), Offset = 0 },
-                        new GradientStop { Color = Color.FromArgb(255, 0x22, 0xD3, 0xEE), Offset = 1 },
-                    },
-                },
-                Child = new FontIcon
-                {
-                    Glyph = "\uE8D6",
-                    FontSize = 13,
-                    Foreground = WhiteBrush,
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Center,
-                },
-            };
-        }
-
-        var text = new TextBlock
-        {
-            Text = label,
-            FontSize = 13.5,
-            Foreground = selected ? WhiteBrush : SecondaryBrush,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-
-        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-        content.Children.Add(art);
-        content.Children.Add(text);
-
-        var button = new Button
-        {
-            Style = (Style)Application.Current.Resources["NavItemStyle"],
-            Background = selected ? AccentSoftBrush : TransparentBrush,
-            Content = content,
-            Tag = album,
-        };
-        button.Click += (_, _) =>
-        {
-            ClearSearch();
-            ShowArtist(album);
-        };
-        return button;
-    }
-
     // ---------------------------------------------------------------- events
 
     private void ArtistButton_Click(object sender, RoutedEventArgs e)
@@ -637,6 +602,12 @@ public sealed partial class MainPage : Page
     {
         ClearSearch();
         ShowVarious();
+    }
+
+    private void AllTracksButton_Click(object sender, RoutedEventArgs e)
+    {
+        ClearSearch();
+        ShowAllTracks();
     }
 
     private void SubmitButton_Click(object sender, RoutedEventArgs e)
@@ -654,7 +625,6 @@ public sealed partial class MainPage : Page
         VariousHeroCard.Visibility = Visibility.Collapsed;
         TracksSection.Visibility = Visibility.Collapsed;
         SubmitSection.Visibility = Visibility.Visible;
-        BuildLibrary();
         UpdateNavSelection();
     }
 
@@ -795,6 +765,12 @@ public sealed partial class MainPage : Page
             BuildGenreFilters();
             ApplyArtistList();
         }
+        else if (_view == "all")
+        {
+            _allSort = sort;
+            BuildGenreFilters();
+            ApplyAllList();
+        }
     }
 
     private void ActiveAlbumChip_Click(object sender, RoutedEventArgs e)
@@ -803,7 +779,6 @@ public sealed partial class MainPage : Page
         _selectedAlbum = null;
         BuildAlbumsRow();
         ApplyArtistList();
-        BuildLibrary();
     }
 
     private void WelcomeStartButton_Click(object sender, RoutedEventArgs e)

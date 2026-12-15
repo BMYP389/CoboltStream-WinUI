@@ -38,42 +38,90 @@
                         </StackPanel>
                     </StackPanel>
 
-                    <!-- Navigation -->
+                    <!-- Navigation (colored icon tiles are Windows app only) -->
                     <Button x:Name="ArtistButton" Style="{StaticResource NavItemStyle}" Click="ArtistButton_Click"
                             AutomationProperties.Name="I AM P389">
                         <StackPanel Orientation="Horizontal" Spacing="10">
-                            <FontIcon Glyph="&#xE80F;" FontSize="16" Foreground="{StaticResource AccentTextBrush}" />
-                            <TextBlock x:Name="ArtistNavText" Text="I AM P389" FontSize="14" FontWeight="SemiBold" />
+                            <Border Width="26" Height="26" CornerRadius="7">
+                                <Border.Background>
+                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                        <GradientStop Color="#FF2F6BFF" Offset="0" />
+                                        <GradientStop Color="#FF7C3AED" Offset="1" />
+                                    </LinearGradientBrush>
+                                </Border.Background>
+                                <FontIcon Glyph="&#xE80F;" FontSize="13" Foreground="White"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <TextBlock x:Name="ArtistNavText" Text="I AM P389" FontSize="14" FontWeight="SemiBold"
+                                       VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
                     <Button x:Name="VariousArtistsButton" Style="{StaticResource NavItemStyle}" Click="VariousArtistsButton_Click"
                             AutomationProperties.Name="Various Artists">
                         <StackPanel Orientation="Horizontal" Spacing="10">
-                            <FontIcon Glyph="&#xE716;" FontSize="16" Foreground="{StaticResource SecondaryTextBrush}" />
-                            <TextBlock Text="Various Artists" FontSize="14" />
+                            <Border Width="26" Height="26" CornerRadius="7">
+                                <Border.Background>
+                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                        <GradientStop Color="#FF7C3AED" Offset="0" />
+                                        <GradientStop Color="#FFEC4899" Offset="1" />
+                                    </LinearGradientBrush>
+                                </Border.Background>
+                                <FontIcon Glyph="&#xE716;" FontSize="13" Foreground="White"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <TextBlock Text="Various Artists" FontSize="14" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="AllTracksButton" Style="{StaticResource NavItemStyle}" Click="AllTracksButton_Click"
+                            AutomationProperties.Name="All Tracks">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <Border Width="26" Height="26" CornerRadius="7">
+                                <Border.Background>
+                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                        <GradientStop Color="#FF2F6BFF" Offset="0" />
+                                        <GradientStop Color="#FF22D3EE" Offset="1" />
+                                    </LinearGradientBrush>
+                                </Border.Background>
+                                <FontIcon Glyph="&#xE8D6;" FontSize="13" Foreground="White"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <TextBlock Text="All Tracks" FontSize="14" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
                     <Button x:Name="SubmitButton" Style="{StaticResource NavItemStyle}" Click="SubmitButton_Click"
                             AutomationProperties.Name="Submit">
                         <StackPanel Orientation="Horizontal" Spacing="10">
-                            <FontIcon Glyph="&#xE724;" FontSize="16" Foreground="{StaticResource SecondaryTextBrush}" />
-                            <TextBlock Text="Submit" FontSize="14" />
+                            <Border Width="26" Height="26" CornerRadius="7">
+                                <Border.Background>
+                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                        <GradientStop Color="#FF22C55E" Offset="0" />
+                                        <GradientStop Color="#FF10B981" Offset="1" />
+                                    </LinearGradientBrush>
+                                </Border.Background>
+                                <FontIcon Glyph="&#xE724;" FontSize="13" Foreground="White"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <TextBlock Text="Submit" FontSize="14" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
                     <Button x:Name="SearchButton" Style="{StaticResource NavItemStyle}" Click="SearchButton_Click"
                             AutomationProperties.Name="Search">
                         <StackPanel Orientation="Horizontal" Spacing="10">
-                            <FontIcon Glyph="&#xE721;" FontSize="16" Foreground="{StaticResource SecondaryTextBrush}" />
-                            <TextBlock Text="Search" FontSize="14" />
+                            <Border Width="26" Height="26" CornerRadius="7">
+                                <Border.Background>
+                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                        <GradientStop Color="#FFF59E0B" Offset="0" />
+                                        <GradientStop Color="#FFF97316" Offset="1" />
+                                    </LinearGradientBrush>
+                                </Border.Background>
+                                <FontIcon Glyph="&#xE721;" FontSize="13" Foreground="White"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <TextBlock Text="Search" FontSize="14" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
                     <TextBox x:Name="SearchBox" PlaceholderText="Search tracks or albums"
                              TextChanged="SearchBox_TextChanged" CornerRadius="8" Margin="0,4,0,0" />
-
-                    <!-- Library -->
-                    <TextBlock Text="YOUR LIBRARY" FontSize="11" FontWeight="SemiBold" CharacterSpacing="60"
-                               Foreground="{StaticResource TertiaryTextBrush}" Margin="6,12,0,2" />
-                    <StackPanel x:Name="LibraryPanel" Spacing="2" />
                 </StackPanel>
 
                 <!-- Footer -->
