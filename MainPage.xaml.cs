@@ -54,6 +54,7 @@ try {
     "Copied update from $SourceDir to $TargetDir and restarted $ExeName." | Set-Content -Path $LogPath -Encoding UTF8
 } catch {
     ("Update failed: " + $_.Exception.Message) | Set-Content -Path $LogPath -Encoding UTF8
+    try { Start-Process -FilePath (Join-Path $TargetDir $ExeName) -WorkingDirectory $TargetDir } catch { }
 }
 Start-Sleep -Milliseconds 1500
 try { Remove-Item -Path $UpdateDir -Recurse -Force -ErrorAction SilentlyContinue } catch { }
@@ -174,6 +175,17 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
             string currentText = $"{current.Major}.{current.Minor}.{Math.Max(0, current.Build)}";
             UpdateNoticeText.Text = $"Version {tag} is available. You have {currentText}.";
             UpdateNotice.Visibility = Visibility.Visible;
+
+            // The updater script restarts the old app when the copy fails. Show the
+            // same fallback as a failed download so the user can open the release page.
+            string failure = ReadUpdateFailure();
+            if (failure.Length > 0)
+            {
+                _updateFallback = true;
+                UpdateDownloadButton.Content = "Open release page";
+                AutomationProperties.SetName(UpdateDownloadButton, "Open release page");
+                UpdateNoticeText.Text = $"Could not install the update. {failure} Open the release page and update by hand.";
+            }
         }
         catch
         {
@@ -191,6 +203,25 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
         _updateBusy = false;
         _updateFallback = false;
         UpdateDownloadButton.IsEnabled = true;
+    }
+
+    private string ReadUpdateFailure()
+    {
+        try
+        {
+            string logPath = Path.Combine(PlaylistFolder, "update.log");
+            if (!File.Exists(logPath)) return "";
+            string text = File.ReadAllText(logPath).Trim();
+            File.Delete(logPath);
+            const string prefix = "Update failed: ";
+            return text.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+                ? text.Substring(prefix.Length).Trim()
+                : "";
+        }
+        catch
+        {
+            return "";
+        }
     }
 
     private async void UpdateDownloadButton_Click(object sender, RoutedEventArgs e)
