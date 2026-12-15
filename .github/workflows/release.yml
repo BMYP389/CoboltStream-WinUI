@@ -1,0 +1,43 @@
+name: Build and release app
+
+on:
+  push:
+    tags: ['**']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Build Release x64
+        run: dotnet build CoboltStreamWinUI.csproj -c Release -p:Platform=x64
+
+      - name: Make zip
+        shell: pwsh
+        run: |
+          $out = "bin/x64/Release/net10.0-windows10.0.26100.0/win-x64"
+          if (-not (Test-Path "$out/CoboltStreamWinUI.exe")) {
+            throw "Build output not found: $out"
+          }
+          Remove-Item "$out/*.pdb" -Force -ErrorAction SilentlyContinue
+          $stage = "package/CoboltStream-WinUI"
+          New-Item -ItemType Directory -Path $stage -Force | Out-Null
+          Copy-Item -Path "$out/*" -Destination $stage -Recurse
+          $tag = "${{ github.ref_name }}" -replace '/', '-'
+          Compress-Archive -Path $stage -DestinationPath "CoboltStream-WinUI-$tag-win-x64.zip"
+
+      - name: Create GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ github.ref_name }}" -replace '/', '-'
+          gh release create "${{ github.ref_name }}" "CoboltStream-WinUI-$tag-win-x64.zip" --title "${{ github.ref_name }}" --generate-notes
