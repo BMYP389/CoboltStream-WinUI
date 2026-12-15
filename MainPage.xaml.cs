@@ -26,6 +26,7 @@ public sealed partial class MainPage : Page
     private const string AvatarUrl = BaseUrl + "covers/avatar.jpg";
     private const string FallbackBio = "Original tracks, demos, and releases — hosted and streamed directly.";
     private const string SubmissionInbox = "cobolt.stream.au@gmail.com";
+    private const string LatestReleaseUrl = "https://api.github.com/repos/BMYP389/CoboltStream-WinUI/releases/latest";
 
     private static readonly SolidColorBrush WhiteBrush = Rgb(255, 255, 255, 255);
     private static readonly SolidColorBrush SecondaryBrush = Rgb(255, 255, 255, 0xA6);
@@ -55,6 +56,7 @@ public sealed partial class MainPage : Page
     private string? _selectedAlbum;
     private string _view = "artist";
     private Track? _current;
+    private string? _updateUrl;
     private bool _isPlaying;
     private bool _loaded;
 
@@ -74,7 +76,54 @@ public sealed partial class MainPage : Page
 
         SubmitDatePicker.Date = DateTimeOffset.Now;
 
-        Loaded += async (_, _) => await LoadCatalogAsync();
+        Loaded += async (_, _) =>
+        {
+            await LoadCatalogAsync();
+            _ = CheckForUpdatesAsync();
+        };
+    }
+
+    // ---------------------------------------------------------------- updates
+
+    private async Task CheckForUpdatesAsync()
+    {
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, LatestReleaseUrl);
+            request.Headers.UserAgent.ParseAdd("CoboltStreamWinUI");
+            request.Headers.Accept.ParseAdd("application/vnd.github+json");
+            using var response = await _http.SendAsync(request);
+            if (!response.IsSuccessStatusCode) return;
+            string json = await response.Content.ReadAsStringAsync();
+            var release = JsonSerializer.Deserialize(json, CatalogJsonContext.Default.GitHubRelease);
+            if (release == null || string.IsNullOrWhiteSpace(release.TagName)) return;
+
+            string tag = release.TagName.Trim().TrimStart('v', 'V');
+            if (!Version.TryParse(tag, out var latest)) return;
+            var current = typeof(MainPage).Assembly.GetName().Version ?? new Version(1, 0, 0, 0);
+            if (!IsNewer(Version4(latest), Version4(current))) return;
+            if (string.IsNullOrWhiteSpace(release.HtmlUrl)) return;
+
+            _updateUrl = release.HtmlUrl;
+            string currentText = $"{current.Major}.{current.Minor}.{Math.Max(0, current.Build)}";
+            UpdateNoticeText.Text = $"Version {tag} is available. You have {currentText}.";
+            UpdateNotice.Visibility = Visibility.Visible;
+        }
+        catch
+        {
+            // The update check is optional; the app still works when GitHub is unreachable.
+        }
+    }
+
+    private static Version Version4(Version v) =>
+        new(Math.Max(0, v.Major), Math.Max(0, v.Minor), Math.Max(0, v.Build), Math.Max(0, v.Revision));
+
+    private static bool IsNewer(Version latest, Version current) => latest > current;
+
+    private async void UpdateDownloadButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(_updateUrl)) return;
+        try { await Windows.System.Launcher.LaunchUriAsync(new Uri(_updateUrl)); } catch { }
     }
 
     // ---------------------------------------------------------------- catalog
@@ -983,8 +1032,18 @@ public sealed partial class MainPage : Page
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(Catalog))]
 [JsonSerializable(typeof(VariousArtistsFile))]
+[JsonSerializable(typeof(GitHubRelease))]
 internal sealed partial class CatalogJsonContext : JsonSerializerContext
 {
+}
+
+public sealed class GitHubRelease
+{
+    [JsonPropertyName("tag_name")]
+    public string? TagName { get; set; }
+
+    [JsonPropertyName("html_url")]
+    public string? HtmlUrl { get; set; }
 }
 
 public sealed class VariousArtistsFile

@@ -144,6 +144,25 @@
 
             <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto" Padding="22,16,22,12">
                 <StackPanel Spacing="16">
+                    <!-- Update notice (shown when a newer GitHub Release exists) -->
+                    <Border x:Name="UpdateNotice" Visibility="Collapsed" CornerRadius="12"
+                            Background="#1F2F6BFF" BorderBrush="#4D6E9BFF" BorderThickness="1" Padding="14,10">
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                <FontIcon Glyph="&#xE896;" FontSize="15"
+                                          Foreground="{StaticResource AccentTextBrush}" VerticalAlignment="Center" />
+                                <TextBlock x:Name="UpdateNoticeText" Text="" FontSize="13"
+                                           TextWrapping="Wrap" VerticalAlignment="Center" />
+                            </StackPanel>
+                            <Button Grid.Column="1" x:Name="UpdateDownloadButton" Content="Download"
+                                    Click="UpdateDownloadButton_Click" AutomationProperties.Name="Download update" />
+                        </Grid>
+                    </Border>
+
                     <StackPanel x:Name="PageHeader" Visibility="Collapsed">
                         <TextBlock x:Name="PageTitle" Text="Search" FontSize="28" FontWeight="Bold" />
                         <TextBlock x:Name="PageSubtitle" Text="Loading the live catalog..."
