@@ -28,6 +28,11 @@ public sealed partial class MainPage : Page
     private const string SubmissionInbox = "cobolt.stream.au@gmail.com";
     private const string LatestReleaseUrl = "https://api.github.com/repos/BMYP389/CoboltStream-WinUI/releases/latest";
 
+    // Playlists stay on this PC, outside the app folder, so updates never erase them.
+    private static readonly string PlaylistFolder = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CoboltStreamWinUI");
+    private static readonly string PlaylistPath = Path.Combine(PlaylistFolder, "playlists.json");
+
     private static readonly SolidColorBrush WhiteBrush = Rgb(255, 255, 255, 255);
     private static readonly SolidColorBrush SecondaryBrush = Rgb(255, 255, 255, 0xA6);
     private static readonly SolidColorBrush TertiaryBrush = Rgb(255, 255, 255, 0x80);
@@ -42,6 +47,8 @@ public sealed partial class MainPage : Page
 
     private List<Track> _tracks = new();
     private List<Track> _various = new();
+    private readonly List<Playlist> _playlists = new();
+    private string? _selectedPlaylistId;
     private List<Track> _visible = new();
     private List<Track> _queue = new();
     private string _artist = "P389";
@@ -75,6 +82,9 @@ public sealed partial class MainPage : Page
         _player.SystemMediaTransportControls.ButtonPressed += OnMediaButtonPressed;
 
         SubmitDatePicker.Date = DateTimeOffset.Now;
+
+        LoadPlaylists();
+        PlaylistStorageText.Text = "Saved on this PC only: " + PlaylistPath;
 
         Loaded += async (_, _) =>
         {
@@ -137,6 +147,7 @@ public sealed partial class MainPage : Page
         ReleasesSection.Visibility = Visibility.Collapsed;
         VariousHeroCard.Visibility = Visibility.Collapsed;
         SubmitSection.Visibility = Visibility.Collapsed;
+        PlaylistSection.Visibility = Visibility.Collapsed;
         PageHeader.Visibility = Visibility.Collapsed;
         SidebarStatusText.Text = "Loading catalog...";
         WelcomeStatusText.Text = "Loading the live catalog...";
@@ -223,6 +234,7 @@ public sealed partial class MainPage : Page
         ReleasesSection.Visibility = Visibility.Visible;
         VariousHeroCard.Visibility = Visibility.Collapsed;
         SubmitSection.Visibility = Visibility.Collapsed;
+        PlaylistSection.Visibility = Visibility.Collapsed;
         BuildAlbumsRow();
         BuildGenreFilters();
         ApplyArtistList();
@@ -265,6 +277,7 @@ public sealed partial class MainPage : Page
         ReleasesSection.Visibility = Visibility.Collapsed;
         VariousHeroCard.Visibility = Visibility.Visible;
         SubmitSection.Visibility = Visibility.Collapsed;
+        PlaylistSection.Visibility = Visibility.Collapsed;
         BuildGenreFilters();
         ApplyVariousList();
         UpdateNavSelection();
@@ -280,6 +293,7 @@ public sealed partial class MainPage : Page
         ReleasesSection.Visibility = Visibility.Collapsed;
         VariousHeroCard.Visibility = Visibility.Collapsed;
         SubmitSection.Visibility = Visibility.Collapsed;
+        PlaylistSection.Visibility = Visibility.Collapsed;
         BuildGenreFilters();
         ApplyAllList();
         UpdateNavSelection();
@@ -450,6 +464,7 @@ public sealed partial class MainPage : Page
         ReleasesSection.Visibility = Visibility.Collapsed;
         VariousHeroCard.Visibility = Visibility.Collapsed;
         SubmitSection.Visibility = Visibility.Collapsed;
+        PlaylistSection.Visibility = Visibility.Collapsed;
 
         var matches = _tracks.Concat(_various)
             .GroupBy(t => t.Id)
@@ -474,7 +489,7 @@ public sealed partial class MainPage : Page
         TracksSection.Visibility = Visibility.Visible;
         TracksHeading.Text = heading;
         TracksSubheading.Text = subheading;
-        TracksCount.Text = $"{items.Count} track{(items.Count == 1 ? "" : "s")}";
+        TracksCount.Text = $"{items.Count} {(_view == "playlists" ? "song" : "track")}{(items.Count == 1 ? "" : "s")}";
         FiltersPanel.Visibility = _view == "artist" || _view == "various" || _view == "all" ? Visibility.Visible : Visibility.Collapsed;
         bool empty = items.Count == 0;
         EmptyText.Visibility = empty && _view != "various" ? Visibility.Visible : Visibility.Collapsed;
@@ -528,6 +543,13 @@ public sealed partial class MainPage : Page
                 : t.Artist;
             subLine = $"{artistName}  ·  {(string.IsNullOrEmpty(t.Album) ? "Single" : t.Album)}";
         }
+        else if (_view == "playlists")
+        {
+            string artistName = string.IsNullOrEmpty(t.Artist)
+                ? (_tracks.Any(x => x.Id == t.Id) ? _artist : "Various Artist")
+                : t.Artist;
+            subLine = $"{artistName}  ·  {(string.IsNullOrEmpty(t.Album) ? "Single" : t.Album)}";
+        }
         else
         {
             subLine = $"{t.Album}  ·  {t.Genre}";
@@ -555,22 +577,50 @@ public sealed partial class MainPage : Page
             FontSize = 12.5,
             Foreground = SecondaryBrush,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(10, 0, 4, 0),
+            Margin = new Thickness(10, 0, 6, 0),
         };
+
+        bool inPlaylistView = _view == "playlists";
+        var action = new Button
+        {
+            Width = 32,
+            Height = 32,
+            Padding = new Thickness(0),
+            CornerRadius = new CornerRadius(8),
+            Background = TransparentBrush,
+            BorderThickness = new Thickness(0),
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Tag = t,
+            Content = new FontIcon
+            {
+                Glyph = inPlaylistView ? "\uE74D" : "\uE710",
+                FontSize = 12,
+                Foreground = inPlaylistView ? SecondaryBrush : AccentTextBrush,
+            },
+        };
+        AutomationProperties.SetName(action,
+            (inPlaylistView ? "Remove " + t.Title + " from playlist" : "Add " + t.Title + " to playlist"));
+        ToolTipService.SetToolTip(action, inPlaylistView ? "Remove from playlist" : "Add to playlist");
+        action.Click += TrackActionButton_Click;
 
         var grid = new Grid();
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         Grid.SetColumn(num, 0);
         Grid.SetColumn(cover, 1);
         Grid.SetColumn(texts, 2);
         Grid.SetColumn(duration, 3);
+        Grid.SetColumn(action, 4);
         grid.Children.Add(num);
         grid.Children.Add(cover);
         grid.Children.Add(texts);
         grid.Children.Add(duration);
+        grid.Children.Add(action);
 
         var row = new Border
         {
@@ -608,6 +658,7 @@ public sealed partial class MainPage : Page
         ArtistButton.Background = _view == "artist" ? AccentSoftBrush : TransparentBrush;
         VariousArtistsButton.Background = _view == "various" ? AccentSoftBrush : TransparentBrush;
         AllTracksButton.Background = _view == "all" ? AccentSoftBrush : TransparentBrush;
+        PlaylistsButton.Background = _view == "playlists" ? AccentSoftBrush : TransparentBrush;
         SubmitButton.Background = _view == "submit" ? AccentSoftBrush : TransparentBrush;
     }
 
@@ -674,6 +725,7 @@ public sealed partial class MainPage : Page
         VariousHeroCard.Visibility = Visibility.Collapsed;
         TracksSection.Visibility = Visibility.Collapsed;
         SubmitSection.Visibility = Visibility.Visible;
+        PlaylistSection.Visibility = Visibility.Collapsed;
         UpdateNavSelection();
     }
 
@@ -1006,6 +1058,317 @@ public sealed partial class MainPage : Page
         }
     }
 
+    // ---------------------------------------------------------------- playlists
+
+    private void LoadPlaylists()
+    {
+        _playlists.Clear();
+        try
+        {
+            if (!File.Exists(PlaylistPath)) return;
+            var file = JsonSerializer.Deserialize(File.ReadAllText(PlaylistPath), CatalogJsonContext.Default.PlaylistFile);
+            foreach (var p in file?.Playlists ?? new List<Playlist>())
+            {
+                if (p == null || string.IsNullOrWhiteSpace(p.Id) || string.IsNullOrWhiteSpace(p.Name)) continue;
+                p.Tracks ??= new List<PlaylistTrack>();
+                SortPlaylist(p);
+                _playlists.Add(p);
+            }
+        }
+        catch
+        {
+            // A damaged playlist file must not stop the app; start with an empty list.
+            _playlists.Clear();
+        }
+    }
+
+    private bool SavePlaylists()
+    {
+        try
+        {
+            Directory.CreateDirectory(PlaylistFolder);
+            string json = JsonSerializer.Serialize(
+                new PlaylistFile { Playlists = _playlists }, CatalogJsonContext.Default.PlaylistFile);
+            string temp = PlaylistPath + ".tmp";
+            File.WriteAllText(temp, json);
+            File.Move(temp, PlaylistPath, true);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            PlaylistStatusText.Text = "Could not save playlists: " + ex.Message;
+            return false;
+        }
+    }
+
+    private static void SortPlaylist(Playlist playlist) =>
+        playlist.Tracks.Sort((a, b) => string.Compare(a.Title, b.Title, StringComparison.OrdinalIgnoreCase));
+
+    private List<Playlist> OrderedPlaylists() =>
+        _playlists.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ToList();
+
+    private Playlist? CurrentPlaylist() =>
+        _selectedPlaylistId == null ? null : _playlists.FirstOrDefault(p => p.Id == _selectedPlaylistId);
+
+    private static PlaylistTrack SnapshotTrack(Track t) => new()
+    {
+        TrackId = t.Id,
+        Title = t.Title,
+        Artist = t.Artist,
+        Album = t.Album,
+        Genre = t.Genre,
+        Duration = t.Duration,
+        Cover = t.Cover,
+        AudioUrl = t.AudioUrl,
+    };
+
+    // Use the live catalog entry when the track is still there; else use the saved copy.
+    private Track ResolvePlaylistTrack(PlaylistTrack item)
+    {
+        var live = AllTracks().FirstOrDefault(t => t.Id == item.TrackId);
+        if (live != null) return live;
+        return new Track
+        {
+            Id = item.TrackId,
+            Title = item.Title,
+            Artist = item.Artist,
+            Album = item.Album,
+            Genre = item.Genre,
+            Duration = item.Duration,
+            Cover = item.Cover,
+            AudioUrl = item.AudioUrl,
+        };
+    }
+
+    private Playlist CreatePlaylist(string name, Track? firstTrack = null)
+    {
+        string baseName = name.Trim();
+        string unique = baseName;
+        int n = 2;
+        while (_playlists.Any(p => string.Equals(p.Name, unique, StringComparison.OrdinalIgnoreCase)))
+            unique = $"{baseName} ({n++})";
+        var playlist = new Playlist { Id = Guid.NewGuid().ToString("N"), Name = unique };
+        if (firstTrack != null) playlist.Tracks.Add(SnapshotTrack(firstTrack));
+        SortPlaylist(playlist);
+        _playlists.Add(playlist);
+        SavePlaylists();
+        return playlist;
+    }
+
+    private void Status(string message)
+    {
+        PlaylistStatusText.Text = message;
+        SidebarStatusText.Text = message;
+    }
+
+    private void ShowPlaylists()
+    {
+        _view = "playlists";
+        PageHeader.Visibility = Visibility.Collapsed;
+        ArtistHeroCard.Visibility = Visibility.Collapsed;
+        ReleasesSection.Visibility = Visibility.Collapsed;
+        VariousHeroCard.Visibility = Visibility.Collapsed;
+        SubmitSection.Visibility = Visibility.Collapsed;
+        PlaylistSection.Visibility = Visibility.Visible;
+        if (_selectedPlaylistId == null || !_playlists.Any(p => p.Id == _selectedPlaylistId))
+            _selectedPlaylistId = OrderedPlaylists().FirstOrDefault()?.Id;
+        BuildPlaylistsPanel();
+        ApplyPlaylistList();
+        UpdateNavSelection();
+    }
+
+    private void BuildPlaylistsPanel()
+    {
+        PlaylistsPanel.Children.Clear();
+        foreach (var playlist in OrderedPlaylists())
+        {
+            var p = playlist;
+            bool selected = p.Id == _selectedPlaylistId;
+            var texts = new StackPanel { Spacing = 1 };
+            texts.Children.Add(new TextBlock
+            {
+                Text = p.Name,
+                FontSize = 13.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = WhiteBrush,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxWidth = 170,
+            });
+            texts.Children.Add(new TextBlock
+            {
+                Text = $"{p.Tracks.Count} song{(p.Tracks.Count == 1 ? "" : "s")}",
+                FontSize = 11.5,
+                Foreground = SecondaryBrush,
+            });
+            var button = new Button
+            {
+                Content = texts,
+                Padding = new Thickness(14, 9, 14, 9),
+                CornerRadius = new CornerRadius(12),
+                Background = selected ? AccentSoftBrush : Rgb(255, 255, 255, 0x14),
+                BorderBrush = selected ? AccentTextBrush : TransparentBrush,
+                BorderThickness = new Thickness(1),
+                Tag = p.Id,
+            };
+            AutomationProperties.SetName(button, "Playlist " + p.Name);
+            button.Click += (_, _) =>
+            {
+                _selectedPlaylistId = p.Id;
+                BuildPlaylistsPanel();
+                ApplyPlaylistList();
+            };
+            PlaylistsPanel.Children.Add(button);
+        }
+    }
+
+    private void ApplyPlaylistList()
+    {
+        var playlist = CurrentPlaylist();
+        bool has = playlist != null;
+        bool any = _playlists.Count > 0;
+        PlaylistsScroll.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
+        PlaylistToolsPanel.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
+        PlaylistEmptyText.Visibility = has ? Visibility.Collapsed : Visibility.Visible;
+        if (!has)
+        {
+            TracksSection.Visibility = Visibility.Collapsed;
+            return;
+        }
+        var items = playlist!.Tracks.Select(ResolvePlaylistTrack).ToList();
+        PlaylistPlayAllButton.IsEnabled = items.Count > 0;
+        ApplyList(items, playlist.Name,
+            $"Saved on this PC only  ·  {items.Count} song{(items.Count == 1 ? "" : "s")} in alphabetical order");
+        EmptyText.Text = "No songs in this playlist yet. Use the + button on any track to add songs.";
+    }
+
+    private void AddTrackToPlaylist(Track track, string playlistId)
+    {
+        var playlist = _playlists.FirstOrDefault(p => p.Id == playlistId);
+        if (playlist == null) return;
+        if (playlist.Tracks.Any(x => x.TrackId == track.Id))
+        {
+            Status($"'{track.Title}' is already in '{playlist.Name}'.");
+            return;
+        }
+        playlist.Tracks.Add(SnapshotTrack(track));
+        SortPlaylist(playlist);
+        SavePlaylists();
+        Status($"Added '{track.Title}' to '{playlist.Name}'.");
+        if (_view == "playlists")
+        {
+            BuildPlaylistsPanel();
+            ApplyPlaylistList();
+        }
+    }
+
+    private void RemoveFromCurrentPlaylist(Track track)
+    {
+        var playlist = CurrentPlaylist();
+        if (playlist == null) return;
+        if (playlist.Tracks.RemoveAll(x => x.TrackId == track.Id) == 0) return;
+        SavePlaylists();
+        Status($"Removed '{track.Title}' from '{playlist.Name}'.");
+        BuildPlaylistsPanel();
+        ApplyPlaylistList();
+    }
+
+    private async Task<Playlist?> CreatePlaylistWithPromptAsync(Track track)
+    {
+        var box = new TextBox { PlaceholderText = "Playlist name" };
+        AutomationProperties.SetName(box, "New playlist name");
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            Title = "New playlist",
+            Content = box,
+            PrimaryButtonText = "Create",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return null;
+        string name = box.Text.Trim();
+        if (name.Length == 0) return null;
+        var playlist = CreatePlaylist(name, track);
+        Status($"Added '{track.Title}' to '{playlist.Name}'.");
+        return playlist;
+    }
+
+    private void PlaylistsButton_Click(object sender, RoutedEventArgs e)
+    {
+        ClearSearch();
+        ShowPlaylists();
+    }
+
+    private void CreatePlaylistButton_Click(object sender, RoutedEventArgs e)
+    {
+        string name = PlaylistNameBox.Text.Trim();
+        if (name.Length == 0)
+        {
+            Status("Type a playlist name first.");
+            PlaylistNameBox.Focus(FocusState.Programmatic);
+            return;
+        }
+        var playlist = CreatePlaylist(name);
+        PlaylistNameBox.Text = "";
+        _selectedPlaylistId = playlist.Id;
+        Status($"Created playlist '{playlist.Name}'.");
+        BuildPlaylistsPanel();
+        ApplyPlaylistList();
+    }
+
+    private void PlaylistPlayAllButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_view == "playlists" && _visible.Count > 0) PlayTrack(_visible[0], _visible);
+    }
+
+    private async void DeletePlaylistButton_Click(object sender, RoutedEventArgs e)
+    {
+        var playlist = CurrentPlaylist();
+        if (playlist == null) return;
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            Title = "Delete playlist",
+            Content = $"Delete '{playlist.Name}' and its {playlist.Tracks.Count} song{(playlist.Tracks.Count == 1 ? "" : "s")}? This cannot be undone.",
+            PrimaryButtonText = "Delete",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Close,
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        _playlists.Remove(playlist);
+        _selectedPlaylistId = OrderedPlaylists().FirstOrDefault()?.Id;
+        SavePlaylists();
+        Status($"Deleted playlist '{playlist.Name}'.");
+        BuildPlaylistsPanel();
+        ApplyPlaylistList();
+    }
+
+    private void TrackActionButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button button || button.Tag is not Track track) return;
+        if (_view == "playlists")
+        {
+            RemoveFromCurrentPlaylist(track);
+            return;
+        }
+
+        var flyout = new MenuFlyout();
+        foreach (var playlist in OrderedPlaylists())
+        {
+            var p = playlist;
+            var item = new MenuFlyoutItem { Text = $"Add to {p.Name}" };
+            AutomationProperties.SetName(item, $"Add to {p.Name}");
+            item.Click += (_, _) => AddTrackToPlaylist(track, p.Id);
+            flyout.Items.Add(item);
+        }
+        if (flyout.Items.Count > 0) flyout.Items.Add(new MenuFlyoutSeparator());
+        var newItem = new MenuFlyoutItem { Text = "New playlist…" };
+        AutomationProperties.SetName(newItem, "New playlist");
+        newItem.Click += async (_, _) => await CreatePlaylistWithPromptAsync(track);
+        flyout.Items.Add(newItem);
+        flyout.ShowAt(button);
+    }
+
     // ---------------------------------------------------------------- helpers
 
     private static string AbsoluteUrl(string value) =>
@@ -1033,8 +1396,35 @@ public sealed partial class MainPage : Page
 [JsonSerializable(typeof(Catalog))]
 [JsonSerializable(typeof(VariousArtistsFile))]
 [JsonSerializable(typeof(GitHubRelease))]
+[JsonSerializable(typeof(PlaylistFile))]
 internal sealed partial class CatalogJsonContext : JsonSerializerContext
 {
+}
+
+public sealed class PlaylistFile
+{
+    public List<Playlist> Playlists { get; set; } = new();
+}
+
+public sealed class Playlist
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public List<PlaylistTrack> Tracks { get; set; } = new();
+}
+
+// A playlist keeps a copy of each track's details and stream URL, so it still
+// plays even if the track leaves the live catalog later.
+public sealed class PlaylistTrack
+{
+    public string TrackId { get; set; } = "";
+    public string Title { get; set; } = "";
+    public string? Artist { get; set; }
+    public string Album { get; set; } = "";
+    public string Genre { get; set; } = "";
+    public int Duration { get; set; }
+    public string Cover { get; set; } = "";
+    public string AudioUrl { get; set; } = "";
 }
 
 public sealed class GitHubRelease

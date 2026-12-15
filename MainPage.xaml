@@ -88,6 +88,22 @@
                             <TextBlock Text="All Tracks" FontSize="14" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
+                    <Button x:Name="PlaylistsButton" Style="{StaticResource NavItemStyle}" Click="PlaylistsButton_Click"
+                            AutomationProperties.Name="Playlists">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <Border Width="26" Height="26" CornerRadius="7">
+                                <Border.Background>
+                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                        <GradientStop Color="#FF14B8A6" Offset="0" />
+                                        <GradientStop Color="#FF22D3EE" Offset="1" />
+                                    </LinearGradientBrush>
+                                </Border.Background>
+                                <FontIcon Glyph="&#xE8FD;" FontSize="13" Foreground="White"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <TextBlock Text="Playlists" FontSize="14" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
                     <Button x:Name="SubmitButton" Style="{StaticResource NavItemStyle}" Click="SubmitButton_Click"
                             AutomationProperties.Name="Submit">
                         <StackPanel Orientation="Horizontal" Spacing="10">
@@ -307,6 +323,81 @@
                             </Button>
                         </Grid>
                     </Border>
+
+                    <!-- Playlists page (saved on this PC only) -->
+                    <StackPanel x:Name="PlaylistSection" Visibility="Collapsed" Spacing="14">
+                        <Border CornerRadius="16" BorderBrush="{StaticResource HairlineBrush}" BorderThickness="1" Padding="20">
+                            <Border.Background>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                    <GradientStop Color="#E61A2E63" Offset="0" />
+                                    <GradientStop Color="#E60E1524" Offset="1" />
+                                </LinearGradientBrush>
+                            </Border.Background>
+                            <Grid ColumnSpacing="18">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="4">
+                                    <Border CornerRadius="999" Background="#4D2F6BFF" BorderBrush="#4D8FB4FF"
+                                            BorderThickness="1" Padding="10,3" HorizontalAlignment="Left">
+                                        <TextBlock Text="LOCAL PLAYLISTS" FontSize="10.5" FontWeight="SemiBold"
+                                                   CharacterSpacing="70" Foreground="{StaticResource AccentTextBrush}" />
+                                    </Border>
+                                    <TextBlock Text="Playlists" FontSize="30" FontWeight="Bold" />
+                                    <TextBlock Text="Your own playlists, saved on this PC only. Other users do not see them, and they stay when you update the app."
+                                               FontSize="13" Foreground="{StaticResource SecondaryTextBrush}"
+                                               TextWrapping="Wrap" MaxWidth="560" HorizontalAlignment="Left" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="8">
+                                    <TextBox x:Name="PlaylistNameBox" PlaceholderText="New playlist name" Width="210"
+                                             CornerRadius="8" AutomationProperties.Name="New playlist name" />
+                                    <Button x:Name="CreatePlaylistButton" Style="{StaticResource AccentButtonStyle}"
+                                            Click="CreatePlaylistButton_Click" HorizontalAlignment="Stretch"
+                                            AutomationProperties.Name="Create playlist">
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <FontIcon Glyph="&#xE710;" FontSize="12" />
+                                            <TextBlock Text="Create playlist" FontWeight="SemiBold" />
+                                        </StackPanel>
+                                    </Button>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <TextBlock x:Name="PlaylistStorageText" FontSize="11.5"
+                                   Foreground="{StaticResource TertiaryTextBrush}" TextWrapping="Wrap" Margin="2,0,0,0" />
+
+                        <ScrollViewer x:Name="PlaylistsScroll" HorizontalScrollBarVisibility="Auto"
+                                      VerticalScrollBarVisibility="Disabled"
+                                      HorizontalScrollMode="Auto" VerticalScrollMode="Disabled">
+                            <StackPanel x:Name="PlaylistsPanel" Orientation="Horizontal" Spacing="8" Padding="0,0,0,4" />
+                        </ScrollViewer>
+
+                        <StackPanel x:Name="PlaylistToolsPanel" Orientation="Horizontal" Spacing="8">
+                            <Button x:Name="PlaylistPlayAllButton" Style="{StaticResource AccentButtonStyle}"
+                                    Click="PlaylistPlayAllButton_Click" AutomationProperties.Name="Play playlist">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <FontIcon Glyph="&#xE768;" FontSize="12" />
+                                    <TextBlock Text="Play playlist" FontWeight="SemiBold" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="DeletePlaylistButton" Click="DeletePlaylistButton_Click"
+                                    AutomationProperties.Name="Delete playlist">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <FontIcon Glyph="&#xE74D;" FontSize="12" />
+                                    <TextBlock Text="Delete playlist" />
+                                </StackPanel>
+                            </Button>
+                            <TextBlock x:Name="PlaylistStatusText" FontSize="12"
+                                       Foreground="{StaticResource SecondaryTextBrush}"
+                                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+
+                        <TextBlock x:Name="PlaylistEmptyText" Visibility="Collapsed"
+                                   Text="No playlists yet. Type a name above and click Create playlist, or use the + button on any track."
+                                   FontSize="13" Foreground="{StaticResource SecondaryTextBrush}"
+                                   Margin="2,4,0,0" TextWrapping="Wrap" />
+                    </StackPanel>
 
                     <!-- Artist submission page -->
                     <StackPanel x:Name="SubmitSection" Visibility="Collapsed" Spacing="16">
