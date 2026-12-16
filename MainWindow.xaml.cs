@@ -1,4 +1,4 @@
-﻿using Microsoft.UI.Windowing;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Windows.Graphics;
 
@@ -17,13 +17,16 @@ public sealed partial class MainWindow : Window
 
         AppWindow.SetIcon("Assets/AppIcon.ico");
 
-        // Start at a comfortable music-app size, centered on the screen.
-        var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary);
-        const int width = 1400;
-        const int height = 900;
-        int x = area.WorkArea.X + Math.Max(0, (area.WorkArea.Width - width) / 2);
-        int y = area.WorkArea.Y + Math.Max(0, (area.WorkArea.Height - height) / 2);
-        AppWindow.MoveAndResize(new RectInt32(x, y, width, height));
+        // Use the saved size and place when they fit a screen; else start at a comfortable size.
+        if (!ApplySavedSizeAndPlace())
+        {
+            var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary);
+            const int width = 1400;
+            const int height = 900;
+            int x = area.WorkArea.X + Math.Max(0, (area.WorkArea.Width - width) / 2);
+            int y = area.WorkArea.Y + Math.Max(0, (area.WorkArea.Height - height) / 2);
+            AppWindow.MoveAndResize(new RectInt32(x, y, width, height));
+        }
 
         RootFrame.Navigate(typeof(MainPage));
 
@@ -46,6 +49,28 @@ public sealed partial class MainWindow : Window
             _tray?.Dispose();
             _tray = null;
         };
+    }
+
+    private bool ApplySavedSizeAndPlace()
+    {
+        var saved = AppStorage.ReadSession();
+        if (saved == null || saved.WindowWidth < 700 || saved.WindowHeight < 500) return false;
+        try
+        {
+            var area = DisplayArea.GetFromPoint(
+                new PointInt32(saved.WindowX + saved.WindowWidth / 2, saved.WindowY + saved.WindowHeight / 2),
+                DisplayAreaFallback.Nearest);
+            int width = Math.Min(saved.WindowWidth, area.WorkArea.Width);
+            int height = Math.Min(saved.WindowHeight, area.WorkArea.Height);
+            int x = Math.Clamp(saved.WindowX, area.WorkArea.X, area.WorkArea.X + area.WorkArea.Width - width);
+            int y = Math.Clamp(saved.WindowY, area.WorkArea.Y, area.WorkArea.Y + area.WorkArea.Height - height);
+            AppWindow.MoveAndResize(new RectInt32(x, y, width, height));
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     public void ShowFromTray()

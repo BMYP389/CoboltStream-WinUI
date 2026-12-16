@@ -20,6 +20,26 @@ jobs:
       - name: Build Release x64
         run: dotnet build CoboltStreamWinUI.csproj -c Release -p:Platform=x64
 
+      - name: Sign app (optional)
+        shell: pwsh
+        env:
+          SIGN_CERT: ${{ secrets.SIGN_CERT_PFX_BASE64 }}
+          SIGN_CERT_PASSWORD: ${{ secrets.SIGN_CERT_PASSWORD }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:SIGN_CERT)) {
+            Write-Host "No signing certificate secret set. Skipping code signing."
+            exit 0
+          }
+          $exe = "bin/x64/Release/net10.0-windows10.0.26100.0/win-x64/CoboltStreamWinUI.exe"
+          $certPath = Join-Path $env:RUNNER_TEMP "codesign.pfx"
+          [IO.File]::WriteAllBytes($certPath, [Convert]::FromBase64String($env:SIGN_CERT))
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if ($null -eq $signtool) { throw "signtool.exe not found." }
+          & $signtool.FullName sign /fd SHA256 /f $certPath /p $env:SIGN_CERT_PASSWORD /tr http://timestamp.digicert.com /td SHA256 $exe
+          if ($LASTEXITCODE -ne 0) { throw "Code signing failed." }
+          Remove-Item $certPath -Force -ErrorAction SilentlyContinue
+
       - name: Make zip
         shell: pwsh
         run: |

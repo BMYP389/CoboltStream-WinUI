@@ -104,6 +104,22 @@
                             <TextBlock Text="Playlists" FontSize="14" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
+                    <Button x:Name="QueueButton" Style="{StaticResource NavItemStyle}" Click="QueueButton_Click"
+                            AutomationProperties.Name="Up next">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <Border Width="26" Height="26" CornerRadius="7">
+                                <Border.Background>
+                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                        <GradientStop Color="#FFEC4899" Offset="0" />
+                                        <GradientStop Color="#FF8B5CF6" Offset="1" />
+                                    </LinearGradientBrush>
+                                </Border.Background>
+                                <FontIcon Glyph="&#xE81C;" FontSize="13" Foreground="White"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <TextBlock Text="Up next" FontSize="14" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
                     <Button x:Name="SubmitButton" Style="{StaticResource NavItemStyle}" Click="SubmitButton_Click"
                             AutomationProperties.Name="Submit">
                         <StackPanel Orientation="Horizontal" Spacing="10">
@@ -168,14 +184,24 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                                <FontIcon Glyph="&#xE896;" FontSize="15"
-                                          Foreground="{StaticResource AccentTextBrush}" VerticalAlignment="Center" />
-                                <TextBlock x:Name="UpdateNoticeText" Text="" FontSize="13"
-                                           TextWrapping="Wrap" VerticalAlignment="Center" />
+                            <StackPanel Spacing="4" VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                    <FontIcon Glyph="&#xE896;" FontSize="15"
+                                              Foreground="{StaticResource AccentTextBrush}" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="UpdateNoticeText" Text="" FontSize="13"
+                                               TextWrapping="Wrap" VerticalAlignment="Center" />
+                                </StackPanel>
+                                <TextBlock x:Name="UpdateNotesText" Visibility="Collapsed" FontSize="12"
+                                           Foreground="{StaticResource SecondaryTextBrush}" TextWrapping="Wrap"
+                                           MaxHeight="84" TextTrimming="CharacterEllipsis" Margin="25,0,0,0" />
                             </StackPanel>
-                            <Button Grid.Column="1" x:Name="UpdateDownloadButton" Content="Update now"
-                                    Click="UpdateDownloadButton_Click" AutomationProperties.Name="Install update" />
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <Button x:Name="UpdateLaterButton" Content="Later" Click="UpdateLaterButton_Click"
+                                        ToolTipService.ToolTip="Hide this notice until the next version"
+                                        AutomationProperties.Name="Remind me later" />
+                                <Button x:Name="UpdateDownloadButton" Content="Update now"
+                                        Click="UpdateDownloadButton_Click" AutomationProperties.Name="Install update" />
+                            </StackPanel>
                         </Grid>
                     </Border>
 
@@ -360,6 +386,24 @@
                                             <TextBlock Text="Create playlist" FontWeight="SemiBold" />
                                         </StackPanel>
                                     </Button>
+                                    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Stretch">
+                                        <Button x:Name="ImportPlaylistsButton" Click="ImportPlaylistsButton_Click"
+                                                HorizontalAlignment="Stretch" AutomationProperties.Name="Import playlists"
+                                                ToolTipService.ToolTip="Load playlists from a backup file">
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <FontIcon Glyph="&#xE8B5;" FontSize="12" />
+                                                <TextBlock Text="Import" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button x:Name="ExportPlaylistsButton" Click="ExportPlaylistsButton_Click"
+                                                HorizontalAlignment="Stretch" AutomationProperties.Name="Export playlists"
+                                                ToolTipService.ToolTip="Save all playlists to a backup file">
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <FontIcon Glyph="&#xE74E;" FontSize="12" />
+                                                <TextBlock Text="Export" />
+                                            </StackPanel>
+                                        </Button>
+                                    </StackPanel>
                                 </StackPanel>
                             </Grid>
                         </Border>
@@ -395,6 +439,13 @@
                                     <TextBlock Text="Delete playlist" />
                                 </StackPanel>
                             </Button>
+                            <Button x:Name="RenamePlaylistButton" Click="RenamePlaylistButton_Click"
+                                    AutomationProperties.Name="Rename playlist">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <FontIcon Glyph="&#xE8AC;" FontSize="12" />
+                                    <TextBlock Text="Rename playlist" />
+                                </StackPanel>
+                            </Button>
                             <TextBlock x:Name="PlaylistStatusText" FontSize="12"
                                        Foreground="{StaticResource SecondaryTextBrush}"
                                        VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
@@ -402,6 +453,34 @@
 
                         <TextBlock x:Name="PlaylistEmptyText" Visibility="Collapsed"
                                    Text="No playlists yet. Type a name above and click Create playlist, or use the + button on any track."
+                                   FontSize="13" Foreground="{StaticResource SecondaryTextBrush}"
+                                   Margin="2,4,0,0" TextWrapping="Wrap" />
+                    </StackPanel>
+
+                    <!-- Up next queue -->
+                    <StackPanel x:Name="QueueSection" Visibility="Collapsed" Spacing="14">
+                        <Border CornerRadius="16" BorderBrush="{StaticResource HairlineBrush}" BorderThickness="1" Padding="20">
+                            <Border.Background>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                    <GradientStop Color="#E61A2E63" Offset="0" />
+                                    <GradientStop Color="#E60E1524" Offset="1" />
+                                </LinearGradientBrush>
+                            </Border.Background>
+                            <StackPanel Spacing="4">
+                                <Border CornerRadius="999" Background="#4D2F6BFF" BorderBrush="#4D8FB4FF"
+                                        BorderThickness="1" Padding="10,3" HorizontalAlignment="Left">
+                                    <TextBlock Text="UP NEXT" FontSize="10.5" FontWeight="SemiBold"
+                                               CharacterSpacing="70" Foreground="{StaticResource AccentTextBrush}" />
+                                </Border>
+                                <TextBlock Text="Up next" FontSize="30" FontWeight="Bold" />
+                                <TextBlock Text="The play order of the current queue. Click a song to play it now, or use the arrows and remove buttons to change the order. The playing track stays in place."
+                                           FontSize="13" Foreground="{StaticResource SecondaryTextBrush}"
+                                           TextWrapping="Wrap" MaxWidth="620" HorizontalAlignment="Left" />
+                            </StackPanel>
+                        </Border>
+                        <StackPanel x:Name="QueuePanel" Spacing="2" />
+                        <TextBlock x:Name="QueueEmptyText" Visibility="Collapsed"
+                                   Text="The queue is empty. Play a track, then use Play next or Add to queue from a track's options menu."
                                    FontSize="13" Foreground="{StaticResource SecondaryTextBrush}"
                                    Margin="2,4,0,0" TextWrapping="Wrap" />
                     </StackPanel>
@@ -678,7 +757,7 @@
                                 AutomationProperties.Name="Open mini player">
                             <FontIcon Glyph="&#xE8A7;" FontSize="14" />
                         </Button>
-                        <FontIcon Glyph="&#xE767;" FontSize="14" Foreground="{StaticResource SecondaryTextBrush}" />
+                        <FontIcon x:Name="VolumeIcon" Glyph="&#xE767;" FontSize="14" Foreground="{StaticResource SecondaryTextBrush}" />
                         <Slider x:Name="VolumeSlider" Width="110" Minimum="0" Maximum="100" Value="80"
                                 ValueChanged="VolumeSlider_ValueChanged" VerticalAlignment="Center"
                                 AutomationProperties.Name="Volume" />

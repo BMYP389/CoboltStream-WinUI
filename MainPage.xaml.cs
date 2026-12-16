@@ -31,10 +31,9 @@ public sealed partial class MainPage : Page
     private const string LatestReleaseUrl = "https://api.github.com/repos/BMYP389/CoboltStream-WinUI/releases/latest";
 
     // Playlists stay on this PC, outside the app folder, so updates never erase them.
-    private static readonly string PlaylistFolder = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CoboltStreamWinUI");
-    private static readonly string PlaylistPath = Path.Combine(PlaylistFolder, "playlists.json");
-    private static readonly string SessionPath = Path.Combine(PlaylistFolder, "session.json");
+    private static readonly string PlaylistFolder = AppStorage.Folder;
+    private static readonly string PlaylistPath = AppStorage.PlaylistsPath;
+    private static readonly string SessionPath = AppStorage.SessionPath;
 
     private const string UpdaterScript = """
 param(
@@ -46,29 +45,41 @@ param(
     [string]$LogPath
 )
 $ErrorActionPreference = "Stop"
+$backupDir = Join-Path $UpdateDir "backup"
+$movedAside = $false
+$proc = $null
 try {
     $running = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
     if ($running) { try { $running.WaitForExit(30000) | Out-Null } catch { } }
     Start-Sleep -Milliseconds 1200
+    # Keep the old version in a backup folder until the new version starts well.
+    if (Test-Path -LiteralPath $backupDir) { Remove-Item -LiteralPath $backupDir -Recurse -Force }
+    Move-Item -LiteralPath $TargetDir -Destination $backupDir
+    $movedAside = $true
+    New-Item -ItemType Directory -Path $TargetDir -Force | Out-Null
     Copy-Item -Path (Join-Path $SourceDir "*") -Destination $TargetDir -Recurse -Force
-    # Remove files that are not in the new version, so stale runtime files cannot break the new app.
-    try {
-        $sourceRoot = (Resolve-Path -LiteralPath $SourceDir).Path.TrimEnd('\')
-        $targetRoot = (Resolve-Path -LiteralPath $TargetDir).Path.TrimEnd('\')
-        $keep = @{}
-        Get-ChildItem -LiteralPath $sourceRoot -Recurse -File | ForEach-Object { $keep[$_.FullName.Substring($sourceRoot.Length + 1)] = $true }
-        Get-ChildItem -LiteralPath $targetRoot -Recurse -File | ForEach-Object {
-            $rel = $_.FullName.Substring($targetRoot.Length + 1)
-            if (-not $keep.ContainsKey($rel)) { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }
-        }
-        Get-ChildItem -LiteralPath $targetRoot -Recurse -Directory | Sort-Object { $_.FullName.Length } -Descending | ForEach-Object {
-            if (-not (Get-ChildItem -LiteralPath $_.FullName -Force)) { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }
-        }
-    } catch { }
-    Start-Process -FilePath (Join-Path $TargetDir $ExeName) -WorkingDirectory $TargetDir
+    $proc = Start-Process -FilePath (Join-Path $TargetDir $ExeName) -WorkingDirectory $TargetDir -PassThru
+    $ok = $false
+    for ($i = 0; $i -lt 30; $i++) {
+        Start-Sleep -Milliseconds 1000
+        if ($proc.HasExited) { break }
+        $proc.Refresh()
+        if ($proc.MainWindowHandle -ne [IntPtr]::Zero -and $proc.MainWindowTitle.Length -gt 0) { $ok = $true; break }
+    }
+    if (-not $ok) { throw "The new version did not start correctly." }
     "Copied update from $SourceDir to $TargetDir and restarted $ExeName." | Set-Content -Path $LogPath -Encoding UTF8
+    try { Remove-Item -LiteralPath $backupDir -Recurse -Force -ErrorAction SilentlyContinue } catch { }
 } catch {
-    ("Update failed: " + $_.Exception.Message) | Set-Content -Path $LogPath -Encoding UTF8
+    $reason = $_.Exception.Message
+    try { if ($proc -and -not $proc.HasExited) { $proc.Kill() } } catch { }
+    Start-Sleep -Milliseconds 800
+    if ($movedAside) {
+        try {
+            if (Test-Path -LiteralPath $TargetDir) { Remove-Item -LiteralPath $TargetDir -Recurse -Force -ErrorAction SilentlyContinue }
+            Move-Item -LiteralPath $backupDir -Destination $TargetDir
+        } catch { }
+    }
+    ("Update failed: " + $reason) | Set-Content -Path $LogPath -Encoding UTF8
     try { Start-Process -FilePath (Join-Path $TargetDir $ExeName) -WorkingDirectory $TargetDir } catch { }
 }
 Start-Sleep -Milliseconds 1500
@@ -121,6 +132,14 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
     private bool _seekSuppress;
     private bool _isPlaying;
     private bool _loaded;
+    private readonly HttpClient _downloadHttp = new() { Timeout = TimeSpan.FromMinutes(5) };
+    private readonly HashSet<string> _downloadsInFlight = new();
+    private bool _muted;
+    private int _miniX = -1;
+    private int _miniY = -1;
+    private bool _miniOpen;
+    private double _lastPositionSeconds;
+    private double _lastDurationSeconds;
 
     public MainPage()
     {
@@ -155,6 +174,7 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
         LoadPlaylists();
         JumpList.Update(OrderedPlaylists());
         LoadSession();
+        ApplySavedSettings();
         UpdateRepeatUi();
         PlaylistStorageText.Text = "Saved on this PC only: " + PlaylistPath;
 
@@ -167,6 +187,7 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
             }
             await LoadCatalogAsync();
             App.MarkPlayerReady();
+            if (_miniOpen) OpenMiniWindow(false);
             _ = CheckForUpdatesAsync();
         };
     }
@@ -192,6 +213,10 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
             if (!IsNewer(Version4(latest), Version4(current))) return;
             if (string.IsNullOrWhiteSpace(release.HtmlUrl)) return;
 
+            // An install failure from last time always shows; a skipped version stays hidden.
+            string failure = ReadUpdateFailure();
+            if (failure.Length == 0 && string.Equals(ReadSkippedTag(), tag, StringComparison.OrdinalIgnoreCase)) return;
+
             _updateUrl = release.HtmlUrl;
             _updateTag = tag;
             var asset = release.Assets?.FirstOrDefault(a =>
@@ -204,11 +229,11 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
             AutoUpdateButton_Reset();
             string currentText = $"{current.Major}.{current.Minor}.{Math.Max(0, current.Build)}";
             UpdateNoticeText.Text = $"Version {tag} is available. You have {currentText}.";
+            UpdateNotesText.Text = ShortReleaseNotes(release.Body);
+            UpdateNotesText.Visibility = string.IsNullOrEmpty(UpdateNotesText.Text) ? Visibility.Collapsed : Visibility.Visible;
             UpdateNotice.Visibility = Visibility.Visible;
 
-            // The updater script restarts the old app when the copy fails. Show the
-            // same fallback as a failed download so the user can open the release page.
-            string failure = ReadUpdateFailure();
+            // The updater script rolls back and restarts the old app when the new version fails.
             if (failure.Length > 0)
             {
                 _updateFallback = true;
@@ -252,6 +277,42 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
         {
             return "";
         }
+    }
+
+    private static string ReadSkippedTag()
+    {
+        try
+        {
+            return File.Exists(AppStorage.UpdateSkipPath) ? File.ReadAllText(AppStorage.UpdateSkipPath).Trim() : "";
+        }
+        catch
+        {
+            return "";
+        }
+    }
+
+    private static string ShortReleaseNotes(string? body)
+    {
+        if (string.IsNullOrWhiteSpace(body)) return "";
+        var lines = body.Replace("\r\n", "\n").Split('\n')
+            .Select(l => l.Trim())
+            .Where(l => l.Length > 0)
+            .Select(l => l.TrimStart('*', '#', '-').Trim().Replace("**", ""))
+            .Where(l => l.Length > 0)
+            .ToList();
+        string text = string.Join("\n", lines);
+        const int max = 420;
+        if (text.Length > max) text = text.Substring(0, max).TrimEnd() + "…";
+        return text;
+    }
+
+    private void UpdateLaterButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!string.IsNullOrEmpty(_updateTag))
+        {
+            try { AppStorage.WriteAllTextSafe(AppStorage.UpdateSkipPath, _updateTag!); } catch { }
+        }
+        UpdateNotice.Visibility = Visibility.Collapsed;
     }
 
     private async void UpdateDownloadButton_Click(object sender, RoutedEventArgs e)
@@ -317,6 +378,7 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
             }) psi.ArgumentList.Add(arg);
             Process.Start(psi);
 
+            try { if (File.Exists(AppStorage.UpdateSkipPath)) File.Delete(AppStorage.UpdateSkipPath); } catch { }
             UpdateNoticeText.Text = $"Version {_updateTag} is downloaded. Restarting to finish the update...";
             await Task.Delay(1000);
             App.ExitApplication();
@@ -344,6 +406,7 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
         VariousHeroCard.Visibility = Visibility.Collapsed;
         SubmitSection.Visibility = Visibility.Collapsed;
         PlaylistSection.Visibility = Visibility.Collapsed;
+        QueueSection.Visibility = Visibility.Collapsed;
         PageHeader.Visibility = Visibility.Collapsed;
         SidebarStatusText.Text = "Loading catalog...";
         WelcomeStatusText.Text = "Loading the live catalog...";
@@ -354,59 +417,20 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
             string json = await _http.GetStringAsync(CatalogUrl);
             string? variousJson = null;
             try { variousJson = await _http.GetStringAsync(VariousUrl); } catch { }
-            var catalog = JsonSerializer.Deserialize(json, CatalogJsonContext.Default.Catalog) ?? new Catalog();
             sw.Stop();
-
-            _tracks = catalog.Tracks ?? new List<Track>();
-            _artist = string.IsNullOrWhiteSpace(catalog.Profile?.Name) ? "P389" : catalog.Profile!.Name;
-            _bio = string.IsNullOrWhiteSpace(catalog.Profile?.Bio) ? FallbackBio : catalog.Profile!.Bio!;
-            _various = new List<Track>();
-            if (variousJson != null)
-            {
-                try
-                {
-                    var v = JsonSerializer.Deserialize(variousJson, CatalogJsonContext.Default.VariousArtistsFile);
-                    var ids = new HashSet<string>(_tracks.Select(t => t.Id));
-                    _various = (v?.Tracks ?? new List<Track>())
-                        .Where(t => !string.IsNullOrEmpty(t.Id) && ids.Add(t.Id))
-                        .ToList();
-                }
-                catch { }
-            }
-            _genre = "All";
-            _variousGenre = "All";
-            _allGenre = "All";
-            _selectedAlbum = null;
-
-            var avatar = new BitmapImage(new Uri(AvatarUrl));
-            ArtistAvatar.Source = avatar;
-            VariousAvatar.Source = avatar;
-            ArtistNavText.Text = _artist;
-            AutomationProperties.SetName(ArtistButton, _artist);
-            WelcomeArtistTitle.Text = _artist;
-            ArtistNameText.Text = _artist;
-            ArtistBioText.Text = _bio;
-            ArtistMetaText.Text = $"{_tracks.Count} track{(_tracks.Count == 1 ? "" : "s")} · {FormatTotal(_tracks)}";
-            VariousCountText.Text = $"{_various.Count} track{(_various.Count == 1 ? "" : "s")}";
-            _loaded = true;
-
-            LoadingPanel.Visibility = Visibility.Collapsed;
+            SaveCatalogCache(json, variousJson);
+            ApplyCatalog(json, variousJson);
             SidebarStatusText.Text = $"Live catalog · {_tracks.Count} tracks · {sw.ElapsedMilliseconds} ms";
             WelcomeStatusText.Text = $"Live catalog ready · {_tracks.Count} tracks · {_various.Count} on Various Artists";
-
-            if (_tracks.Count == 0)
-            {
-                PageHeader.Visibility = Visibility.Visible;
-                PageTitle.Text = _artist;
-                PageSubtitle.Text = "The catalog is empty.";
-                return;
-            }
-
-            ShowArtist();
-            RestoreSession();
         }
         catch (Exception ex)
         {
+            if (TryApplyCachedCatalog())
+            {
+                SidebarStatusText.Text = $"Offline catalog · {_tracks.Count} tracks";
+                WelcomeStatusText.Text = $"Offline catalog · {_tracks.Count} tracks";
+                return;
+            }
             LoadingPanel.Visibility = Visibility.Collapsed;
             ErrorPanel.Visibility = Visibility.Visible;
             ErrorText.Text = "Could not load the catalog from the site.\n" + ex.Message;
@@ -415,6 +439,85 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
             PageTitle.Text = _artist;
             PageSubtitle.Text = "The catalog could not be loaded.";
             WelcomeStatusText.Text = "Could not reach the site. Open the app and try again.";
+        }
+    }
+
+    private void ApplyCatalog(string json, string? variousJson)
+    {
+        var catalog = JsonSerializer.Deserialize(json, CatalogJsonContext.Default.Catalog) ?? new Catalog();
+
+        _tracks = catalog.Tracks ?? new List<Track>();
+        _artist = string.IsNullOrWhiteSpace(catalog.Profile?.Name) ? "P389" : catalog.Profile!.Name;
+        _bio = string.IsNullOrWhiteSpace(catalog.Profile?.Bio) ? FallbackBio : catalog.Profile!.Bio!;
+        _various = new List<Track>();
+        if (variousJson != null)
+        {
+            try
+            {
+                var v = JsonSerializer.Deserialize(variousJson, CatalogJsonContext.Default.VariousArtistsFile);
+                var ids = new HashSet<string>(_tracks.Select(t => t.Id));
+                _various = (v?.Tracks ?? new List<Track>())
+                    .Where(t => !string.IsNullOrEmpty(t.Id) && ids.Add(t.Id))
+                    .ToList();
+            }
+            catch { }
+        }
+        _genre = "All";
+        _variousGenre = "All";
+        _allGenre = "All";
+        _selectedAlbum = null;
+
+        var avatar = new BitmapImage(new Uri(AvatarUrl));
+        ArtistAvatar.Source = avatar;
+        VariousAvatar.Source = avatar;
+        ArtistNavText.Text = _artist;
+        AutomationProperties.SetName(ArtistButton, _artist);
+        WelcomeArtistTitle.Text = _artist;
+        ArtistNameText.Text = _artist;
+        ArtistBioText.Text = _bio;
+        ArtistMetaText.Text = $"{_tracks.Count} track{(_tracks.Count == 1 ? "" : "s")} · {FormatTotal(_tracks)}";
+        VariousCountText.Text = $"{_various.Count} track{(_various.Count == 1 ? "" : "s")}";
+        _loaded = true;
+
+        LoadingPanel.Visibility = Visibility.Collapsed;
+        if (_tracks.Count == 0)
+        {
+            PageHeader.Visibility = Visibility.Visible;
+            PageTitle.Text = _artist;
+            PageSubtitle.Text = "The catalog is empty.";
+            return;
+        }
+        ShowArtist();
+        RestoreSession();
+    }
+
+    private static void SaveCatalogCache(string json, string? variousJson)
+    {
+        try
+        {
+            Directory.CreateDirectory(AppStorage.CacheFolder);
+            AppStorage.WriteAllTextSafe(AppStorage.CatalogCachePath, json);
+            if (variousJson != null) AppStorage.WriteAllTextSafe(AppStorage.VariousCachePath, variousJson);
+        }
+        catch
+        {
+            // Caching is optional; the live catalog still works.
+        }
+    }
+
+    private bool TryApplyCachedCatalog()
+    {
+        try
+        {
+            if (!File.Exists(AppStorage.CatalogCachePath)) return false;
+            string json = File.ReadAllText(AppStorage.CatalogCachePath);
+            string? variousJson = File.Exists(AppStorage.VariousCachePath) ? File.ReadAllText(AppStorage.VariousCachePath) : null;
+            ApplyCatalog(json, variousJson);
+            return _loaded;
+        }
+        catch
+        {
+            return false;
         }
     }
 
@@ -432,6 +535,7 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
         VariousHeroCard.Visibility = Visibility.Collapsed;
         SubmitSection.Visibility = Visibility.Collapsed;
         PlaylistSection.Visibility = Visibility.Collapsed;
+        QueueSection.Visibility = Visibility.Collapsed;
         BuildAlbumsRow();
         BuildGenreFilters();
         ApplyArtistList();
@@ -475,6 +579,7 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
         VariousHeroCard.Visibility = Visibility.Visible;
         SubmitSection.Visibility = Visibility.Collapsed;
         PlaylistSection.Visibility = Visibility.Collapsed;
+        QueueSection.Visibility = Visibility.Collapsed;
         BuildGenreFilters();
         ApplyVariousList();
         UpdateNavSelection();
@@ -491,6 +596,7 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
         VariousHeroCard.Visibility = Visibility.Collapsed;
         SubmitSection.Visibility = Visibility.Collapsed;
         PlaylistSection.Visibility = Visibility.Collapsed;
+        QueueSection.Visibility = Visibility.Collapsed;
         BuildGenreFilters();
         ApplyAllList();
         UpdateNavSelection();
@@ -662,6 +768,7 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
         VariousHeroCard.Visibility = Visibility.Collapsed;
         SubmitSection.Visibility = Visibility.Collapsed;
         PlaylistSection.Visibility = Visibility.Collapsed;
+        QueueSection.Visibility = Visibility.Collapsed;
 
         var matches = _tracks.Concat(_various)
             .GroupBy(t => t.Id)
@@ -854,6 +961,7 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
         VariousArtistsButton.Background = _view == "various" ? AccentSoftBrush : TransparentBrush;
         AllTracksButton.Background = _view == "all" ? AccentSoftBrush : TransparentBrush;
         PlaylistsButton.Background = _view == "playlists" ? AccentSoftBrush : TransparentBrush;
+        QueueButton.Background = _view == "queue" ? AccentSoftBrush : TransparentBrush;
         SubmitButton.Background = _view == "submit" ? AccentSoftBrush : TransparentBrush;
     }
 
@@ -921,6 +1029,7 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
         TracksSection.Visibility = Visibility.Collapsed;
         SubmitSection.Visibility = Visibility.Visible;
         PlaylistSection.Visibility = Visibility.Collapsed;
+        QueueSection.Visibility = Visibility.Collapsed;
         UpdateNavSelection();
     }
 
@@ -1174,7 +1283,42 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
     private void VolumeSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
     {
         if (double.IsNaN(e.NewValue)) return;
-        _player.Volume = Math.Clamp(e.NewValue / 100.0, 0.0, 1.0);
+        _player.Volume = Math.Clamp((_muted ? 0.0 : e.NewValue) / 100.0, 0.0, 1.0);
+        UpdateVolumeUi();
+    }
+
+    private void ApplyVolume()
+    {
+        double value = _muted ? 0 : VolumeSlider.Value;
+        _player.Volume = Math.Clamp(value / 100.0, 0.0, 1.0);
+    }
+
+    private void UpdateVolumeUi()
+    {
+        VolumeIcon.Glyph = _muted || VolumeSlider.Value <= 0 ? "\uE74F" : "\uE767";
+    }
+
+    private void ToggleMute()
+    {
+        _muted = !_muted;
+        ApplyVolume();
+        UpdateVolumeUi();
+        Status(_muted ? "Muted." : "Sound on.");
+        SaveSession();
+    }
+
+    private void ApplySavedSettings()
+    {
+        var s = _session;
+        double vol = s?.Volume ?? 80;
+        if (double.IsNaN(vol) || vol < 0 || vol > 100) vol = 80;
+        _muted = s?.Muted ?? false;
+        VolumeSlider.Value = vol;
+        ApplyVolume();
+        UpdateVolumeUi();
+        _miniX = s?.MiniX ?? -1;
+        _miniY = s?.MiniY ?? -1;
+        _miniOpen = s?.MiniOpen ?? false;
     }
 
     private void SeekSlider_PointerPressed(object sender, PointerRoutedEventArgs e) => _seekDragging = true;
@@ -1184,10 +1328,36 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
     private void SeekSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
     {
         if (_seekSuppress || _current == null) return;
-        double seconds = e.NewValue;
+        SeekTo(e.NewValue);
+    }
+
+    private void SeekTo(double seconds)
+    {
+        if (_current == null) return;
+        double duration = _lastDurationSeconds > 0 ? _lastDurationSeconds : _current.Duration;
+        if (duration <= 0) duration = Math.Max(1, seconds);
+        seconds = Math.Clamp(seconds, 0, duration);
         try { _player.PlaybackSession.Position = TimeSpan.FromSeconds(seconds); } catch { }
+        _lastPositionSeconds = seconds;
         SeekTimeText.Text = FormatTime((int)seconds);
         UpdateTimeline();
+        UpdateSeekUi();
+        App.MiniWindow?.RefreshProgress();
+    }
+
+    private void SeekBy(double delta)
+    {
+        if (_current == null)
+        {
+            Status("Nothing is playing.");
+            return;
+        }
+        double position = _lastPositionSeconds;
+        if (position <= 0)
+        {
+            try { position = _player.PlaybackSession.Position.TotalSeconds; } catch { }
+        }
+        SeekTo(position + delta);
     }
 
     private void UpdateSeekUi()
@@ -1197,6 +1367,8 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
         {
             SeekTimeText.Text = "0:00";
             SeekDurationText.Text = "0:00";
+            _lastPositionSeconds = 0;
+            _lastDurationSeconds = 0;
             if (SeekSlider.IsEnabled || SeekSlider.Value != 0 || SeekSlider.Maximum != 1)
             {
                 _seekSuppress = true;
@@ -1208,6 +1380,7 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
                 }
                 finally { _seekSuppress = false; }
             }
+            App.MiniWindow?.RefreshProgress();
             return;
         }
 
@@ -1232,17 +1405,24 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
             SeekSlider.IsEnabled = true;
         }
         finally { _seekSuppress = false; }
+        _lastPositionSeconds = position;
+        _lastDurationSeconds = duration;
         SeekTimeText.Text = FormatTime((int)position);
         SeekDurationText.Text = FormatTime((int)duration);
+        App.MiniWindow?.RefreshProgress();
     }
 
-    private void MiniPlayerButton_Click(object sender, RoutedEventArgs e)
+    private void MiniPlayerButton_Click(object sender, RoutedEventArgs e) => OpenMiniWindow(true);
+
+    private void OpenMiniWindow(bool save)
     {
         if (App.MiniWindow == null)
         {
             var mini = new MiniPlayerWindow();
             App.MiniWindow = mini;
             mini.Activate();
+            _miniOpen = true;
+            if (save) SaveSession();
         }
         else
         {
@@ -1261,11 +1441,40 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
             e.Handled = true;
             return;
         }
+        if (ctrl && !alt && e.Key == Windows.System.VirtualKey.Left)
+        {
+            if (!e.KeyStatus.WasKeyDown) { SeekBy(-5); Status("Skipped back 5 seconds."); }
+            e.Handled = true;
+            return;
+        }
+        if (ctrl && !alt && e.Key == Windows.System.VirtualKey.Right)
+        {
+            if (!e.KeyStatus.WasKeyDown) { SeekBy(5); Status("Skipped forward 5 seconds."); }
+            e.Handled = true;
+            return;
+        }
+        if (!ctrl && !alt && e.Key == Windows.System.VirtualKey.Escape)
+        {
+            if (!string.IsNullOrEmpty(SearchBox.Text))
+            {
+                ClearSearch();
+                Status("Search cleared.");
+                e.Handled = true;
+            }
+            return;
+        }
         if (ctrl || alt) return;
 
         var focused = FocusManager.GetFocusedElement(XamlRoot);
-        if (focused is TextBox || focused is PasswordBox || focused is RichEditBox
-            || focused is AutoSuggestBox || focused is Slider || focused is ComboBox)
+        bool inTextInput = focused is TextBox || focused is PasswordBox || focused is RichEditBox
+            || focused is AutoSuggestBox || focused is ComboBox;
+        if (!inTextInput && e.Key == Windows.System.VirtualKey.M)
+        {
+            if (!e.KeyStatus.WasKeyDown) ToggleMute();
+            e.Handled = true;
+            return;
+        }
+        if (inTextInput || focused is Slider)
             return;
 
         bool repeat = e.KeyStatus.WasKeyDown;
@@ -1301,7 +1510,14 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
         Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key)
             .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
 
-    private void SetVolume(double value) => VolumeSlider.Value = Math.Clamp(value, 0, 100);
+    private void SetVolume(double value)
+    {
+        double clamped = Math.Clamp(value, 0, 100);
+        if (_muted && clamped > 0) _muted = false;
+        VolumeSlider.Value = clamped;
+        ApplyVolume();
+        UpdateVolumeUi();
+    }
 
     private void OnMediaButtonPressed(SystemMediaTransportControls sender, SystemMediaTransportControlsButtonPressedEventArgs args)
     {
@@ -1358,7 +1574,12 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
             _pendingSeekSeconds = autoplay ? -1 : startSeconds;
             _player.AutoPlay = autoplay;
             if (!autoplay) _player.Pause();
-            _player.Source = MediaSource.CreateFromUri(new Uri(AbsoluteUrl(track.AudioUrl)));
+            string? cached = FindCachedAudio(track);
+            Uri source = cached != null
+                ? new Uri(Path.GetFullPath(cached))
+                : new Uri(AbsoluteUrl(track.AudioUrl));
+            _player.Source = MediaSource.CreateFromUri(source);
+            if (cached == null) QueueAudioDownload(track);
             if (autoplay) _player.Play();
             _isPlaying = autoplay;
             UpdatePlayerUi(track);
@@ -1453,6 +1674,7 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
         UpdateTimeline();
         UpdateSeekUi();
         App.MiniWindow?.Refresh();
+        if (_view == "queue") RefreshQueuePanel();
     }
 
     private void UpdateTimeline()
@@ -1555,7 +1777,8 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
         _queue = queue;
         _current = current;
 
-        if (session.View == "playlists" && _playlists.Count > 0) ShowPlaylists();
+        if (session.View == "queue") ShowQueue();
+        else if (session.View == "playlists" && _playlists.Count > 0) ShowPlaylists();
 
         double start = Math.Clamp(session.PositionSeconds, 0, Math.Max(0, current.Duration));
         LoadAndPlay(current, autoplay: false, startSeconds: start);
@@ -1572,6 +1795,17 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
                 try { position = _player.PlaybackSession.Position.TotalSeconds; } catch { }
                 if (position <= 0 && _pendingSeekSeconds > 0) position = _pendingSeekSeconds;
             }
+            int wx = 0, wy = 0, ww = 0, wh = 0;
+            if (App.MainAppWindow is MainWindow mw)
+            {
+                try
+                {
+                    var pos = mw.AppWindow.Position;
+                    var size = mw.AppWindow.Size;
+                    wx = pos.X; wy = pos.Y; ww = size.Width; wh = size.Height;
+                }
+                catch { }
+            }
             var session = new PlayerSession
             {
                 CurrentTrackId = _current?.Id,
@@ -1580,6 +1814,15 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
                 View = _view,
                 SelectedPlaylistId = _selectedPlaylistId,
                 RepeatMode = _repeatMode,
+                Volume = Math.Round(VolumeSlider.Value, 1),
+                Muted = _muted,
+                WindowX = wx,
+                WindowY = wy,
+                WindowWidth = ww,
+                WindowHeight = wh,
+                MiniX = _miniX,
+                MiniY = _miniY,
+                MiniOpen = _miniOpen,
             };
             string json = JsonSerializer.Serialize(session, CatalogJsonContext.Default.PlayerSession);
             string temp = SessionPath + ".tmp";
@@ -1705,6 +1948,7 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
         VariousHeroCard.Visibility = Visibility.Collapsed;
         SubmitSection.Visibility = Visibility.Collapsed;
         PlaylistSection.Visibility = Visibility.Visible;
+        QueueSection.Visibility = Visibility.Collapsed;
         if (_selectedPlaylistId == null || !_playlists.Any(p => p.Id == _selectedPlaylistId))
             _selectedPlaylistId = OrderedPlaylists().FirstOrDefault()?.Id;
         BuildPlaylistsPanel();
@@ -1852,6 +2096,130 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
         ApplyPlaylistList();
     }
 
+    private async void RenamePlaylistButton_Click(object sender, RoutedEventArgs e)
+    {
+        var playlist = CurrentPlaylist();
+        if (playlist == null) return;
+        var box = new TextBox { Text = playlist.Name, PlaceholderText = "Playlist name" };
+        AutomationProperties.SetName(box, "Playlist name");
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            Title = "Rename playlist",
+            Content = box,
+            PrimaryButtonText = "Rename",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        string name = box.Text.Trim();
+        if (name.Length == 0)
+        {
+            Status("Type a playlist name first.");
+            return;
+        }
+        if (!string.Equals(name, playlist.Name, StringComparison.OrdinalIgnoreCase))
+        {
+            string unique = name;
+            int n = 2;
+            while (_playlists.Any(p => p.Id != playlist.Id && string.Equals(p.Name, unique, StringComparison.OrdinalIgnoreCase)))
+                unique = $"{name} ({n++})";
+            playlist.Name = unique;
+            SavePlaylists();
+            JumpList.Update(OrderedPlaylists());
+            Status($"Renamed playlist to '{unique}'.");
+        }
+        BuildPlaylistsPanel();
+        ApplyPlaylistList();
+    }
+
+    private async void ExportPlaylistsButton_Click(object sender, RoutedEventArgs e)
+    {
+        // Let the button click finish before the modal file dialog starts.
+        await Task.Delay(150);
+        try
+        {
+            IntPtr owner = App.MainAppWindow != null ? WinRT.Interop.WindowNative.GetWindowHandle(App.MainAppWindow) : IntPtr.Zero;
+            string? path = FileDialog.ShowSave(owner, "Export playlists", "coboltstream-playlists.json");
+            if (string.IsNullOrEmpty(path)) return;
+            if (string.IsNullOrEmpty(Path.GetExtension(path))) path += ".json";
+            string json = JsonSerializer.Serialize(new PlaylistFile { Playlists = _playlists }, CatalogJsonContext.Default.PlaylistFile);
+            File.WriteAllText(path, json);
+            Status($"Exported {_playlists.Count} playlist{(_playlists.Count == 1 ? "" : "s")}.");
+        }
+        catch (Exception ex)
+        {
+            Status("Could not export playlists: " + ex.Message);
+        }
+    }
+
+    private async void ImportPlaylistsButton_Click(object sender, RoutedEventArgs e)
+    {
+        // Let the button click finish before the modal file dialog starts.
+        await Task.Delay(150);
+        try
+        {
+            IntPtr owner = App.MainAppWindow != null ? WinRT.Interop.WindowNative.GetWindowHandle(App.MainAppWindow) : IntPtr.Zero;
+            string? path = FileDialog.ShowOpen(owner, "Import playlists");
+            if (string.IsNullOrEmpty(path)) return;
+            string json = File.ReadAllText(path);
+            var imported = JsonSerializer.Deserialize(json, CatalogJsonContext.Default.PlaylistFile);
+            if (imported?.Playlists == null || imported.Playlists.Count == 0)
+            {
+                Status("No playlists found in that file.");
+                return;
+            }
+            int added = 0;
+            foreach (var src in imported.Playlists)
+            {
+                if (src == null || string.IsNullOrWhiteSpace(src.Name)) continue;
+                string baseName = src.Name.Trim();
+                string unique = baseName;
+                int n = 2;
+                while (_playlists.Any(p => string.Equals(p.Name, unique, StringComparison.OrdinalIgnoreCase)))
+                    unique = $"{baseName} ({n++})";
+                var playlist = new Playlist { Id = Guid.NewGuid().ToString("N"), Name = unique };
+                foreach (var t in src.Tracks ?? new List<PlaylistTrack>())
+                {
+                    if (t == null || string.IsNullOrWhiteSpace(t.TrackId)) continue;
+                    if (playlist.Tracks.Any(x => x.TrackId == t.TrackId)) continue;
+                    playlist.Tracks.Add(new PlaylistTrack
+                    {
+                        TrackId = t.TrackId,
+                        Title = t.Title ?? "",
+                        Artist = t.Artist,
+                        Album = t.Album ?? "",
+                        Genre = t.Genre ?? "",
+                        Duration = t.Duration,
+                        Cover = t.Cover ?? "",
+                        AudioUrl = t.AudioUrl ?? "",
+                    });
+                }
+                SortPlaylist(playlist);
+                _playlists.Add(playlist);
+                added++;
+            }
+            if (added == 0)
+            {
+                Status("No playlists found in that file.");
+                return;
+            }
+            SavePlaylists();
+            JumpList.Update(OrderedPlaylists());
+            _selectedPlaylistId ??= OrderedPlaylists().FirstOrDefault()?.Id;
+            Status($"Imported {added} playlist{(added == 1 ? "" : "s")}.");
+            if (_view == "playlists")
+            {
+                BuildPlaylistsPanel();
+                ApplyPlaylistList();
+            }
+        }
+        catch (Exception ex)
+        {
+            Status("Could not import playlists: " + ex.Message);
+        }
+    }
+
     private void PlaylistPlayAllButton_Click(object sender, RoutedEventArgs e)
     {
         if (_view == "playlists" && _visible.Count > 0) PlayTrack(_visible[0], _visible);
@@ -1912,27 +2280,26 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
         addToQueue.Click += (_, _) => AddToQueue(track);
         flyout.Items.Add(addToQueue);
 
-        if (_view != "playlists")
+        var ordered = OrderedPlaylists();
+        if (_view == "playlists" && CurrentPlaylist() is Playlist currentPlaylist)
+            ordered = ordered.Where(p => p.Id != currentPlaylist.Id).ToList();
+        if (ordered.Count > 0)
         {
-            var ordered = OrderedPlaylists();
-            if (ordered.Count > 0)
-            {
-                flyout.Items.Add(new MenuFlyoutSeparator());
-                foreach (var playlist in ordered)
-                {
-                    var p = playlist;
-                    var item = new MenuFlyoutItem { Text = $"Add to {p.Name}" };
-                    AutomationProperties.SetName(item, $"Add to {p.Name}");
-                    item.Click += (_, _) => AddTrackToPlaylist(track, p.Id);
-                    flyout.Items.Add(item);
-                }
-            }
             flyout.Items.Add(new MenuFlyoutSeparator());
-            var newItem = new MenuFlyoutItem { Text = "New playlist…" };
-            AutomationProperties.SetName(newItem, "New playlist");
-            newItem.Click += async (_, _) => await CreatePlaylistWithPromptAsync(track);
-            flyout.Items.Add(newItem);
+            foreach (var playlist in ordered)
+            {
+                var p = playlist;
+                var item = new MenuFlyoutItem { Text = $"Add to {p.Name}" };
+                AutomationProperties.SetName(item, $"Add to {p.Name}");
+                item.Click += (_, _) => AddTrackToPlaylist(track, p.Id);
+                flyout.Items.Add(item);
+            }
         }
+        flyout.Items.Add(new MenuFlyoutSeparator());
+        var newItem = new MenuFlyoutItem { Text = "New playlist…" };
+        AutomationProperties.SetName(newItem, "New playlist");
+        newItem.Click += async (_, _) => await CreatePlaylistWithPromptAsync(track);
+        flyout.Items.Add(newItem);
 
         flyout.ShowAt(button);
     }
@@ -1955,6 +2322,7 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
         if (currentIndex < 0 || currentIndex >= _queue.Count) _queue.Add(track);
         else _queue.Insert(currentIndex + 1, track);
         SaveSession();
+        if (_view == "queue") RefreshQueuePanel();
         Status($"Playing '{track.Title}' next.");
     }
 
@@ -1974,7 +2342,202 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
         _queue.RemoveAll(t => t.Id == track.Id);
         _queue.Add(track);
         SaveSession();
+        if (_view == "queue") RefreshQueuePanel();
         Status($"Added '{track.Title}' to the queue.");
+    }
+
+    // ---------------------------------------------------------------- up next queue
+
+    private void QueueButton_Click(object sender, RoutedEventArgs e)
+    {
+        ClearSearch();
+        if (_loaded) ShowQueue();
+    }
+
+    private void ShowQueue()
+    {
+        if (!_loaded) return;
+        _view = "queue";
+        _selectedAlbum = null;
+        PageHeader.Visibility = Visibility.Collapsed;
+        ArtistHeroCard.Visibility = Visibility.Collapsed;
+        ReleasesSection.Visibility = Visibility.Collapsed;
+        VariousHeroCard.Visibility = Visibility.Collapsed;
+        SubmitSection.Visibility = Visibility.Collapsed;
+        PlaylistSection.Visibility = Visibility.Collapsed;
+        TracksSection.Visibility = Visibility.Collapsed;
+        QueueSection.Visibility = Visibility.Visible;
+        UpdateNavSelection();
+        RefreshQueuePanel();
+    }
+
+    private void RefreshQueuePanel()
+    {
+        if (QueuePanel == null) return;
+        QueuePanel.Children.Clear();
+        QueueEmptyText.Visibility = _queue.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (_queue.Count == 0) return;
+        int currentIndex = _current == null ? -1 : _queue.FindIndex(t => t.Id == _current.Id);
+        for (int i = 0; i < _queue.Count; i++)
+        {
+            QueuePanel.Children.Add(MakeQueueRow(_queue[i], i, currentIndex));
+        }
+    }
+
+    private Border MakeQueueRow(Track track, int index, int currentIndex)
+    {
+        bool isCurrent = index == currentIndex;
+        var num = new TextBlock
+        {
+            Text = (index + 1).ToString("00"),
+            Width = 28,
+            FontSize = 12,
+            Foreground = isCurrent ? AccentTextBrush : TertiaryBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var title = new TextBlock
+        {
+            Text = track.Title,
+            FontSize = 14,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = isCurrent ? AccentTextBrush : WhiteBrush,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+        string subLine = $"{(string.IsNullOrEmpty(track.Artist) ? _artist : track.Artist)}  ·  {(string.IsNullOrEmpty(track.Album) ? "Single" : track.Album)}  ·  {FormatTime(track.Duration)}";
+        if (isCurrent) subLine = "Now playing  ·  " + subLine;
+        var sub = new TextBlock
+        {
+            Text = subLine,
+            FontSize = 12,
+            Foreground = SecondaryBrush,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+        var texts = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+        texts.Children.Add(title);
+        texts.Children.Add(sub);
+
+        var playButton = new Button
+        {
+            Content = texts,
+            Background = TransparentBrush,
+            BorderThickness = new Thickness(0),
+            Padding = new Thickness(6, 4, 6, 4),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center,
+            Tag = track,
+        };
+        AutomationProperties.SetName(playButton, "Play " + track.Title + " from queue");
+        ToolTipService.SetToolTip(playButton, "Play now");
+        playButton.Click += QueueItem_Click;
+
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        if (isCurrent)
+        {
+            actions.Children.Add(new TextBlock
+            {
+                Text = _isPlaying ? "Playing" : "Paused",
+                FontSize = 12,
+                Foreground = AccentTextBrush,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(8, 0, 8, 0),
+            });
+        }
+        else
+        {
+            bool blockedUp = index == 0 || index - 1 == currentIndex;
+            bool blockedDown = index == _queue.Count - 1 || index + 1 == currentIndex;
+            var up = MakeQueueActionButton("\uE70E", "Move " + track.Title + " up", "Move up");
+            up.IsEnabled = !blockedUp;
+            up.Click += (_, _) => MoveQueueItem(index, -1);
+            var down = MakeQueueActionButton("\uE70D", "Move " + track.Title + " down", "Move down");
+            down.IsEnabled = !blockedDown;
+            down.Click += (_, _) => MoveQueueItem(index, 1);
+            var remove = MakeQueueActionButton("\uE711", "Remove " + track.Title + " from queue", "Remove from queue");
+            remove.Click += (_, _) => RemoveQueueItem(track);
+            actions.Children.Add(up);
+            actions.Children.Add(down);
+            actions.Children.Add(remove);
+        }
+
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(num, 0);
+        Grid.SetColumn(playButton, 1);
+        Grid.SetColumn(actions, 2);
+        grid.Children.Add(num);
+        grid.Children.Add(playButton);
+        grid.Children.Add(actions);
+
+        return new Border
+        {
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(10, 6, 10, 6),
+            Background = isCurrent ? AccentSoftBrush : TransparentBrush,
+            BorderBrush = isCurrent ? AccentTextBrush : TransparentBrush,
+            BorderThickness = new Thickness(1),
+            Child = grid,
+        };
+    }
+
+    private static Button MakeQueueActionButton(string glyph, string name, string tip)
+    {
+        var button = new Button
+        {
+            Width = 32,
+            Height = 32,
+            Padding = new Thickness(0),
+            CornerRadius = new CornerRadius(8),
+            Background = TransparentBrush,
+            BorderThickness = new Thickness(0),
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
+            Content = new FontIcon { Glyph = glyph, FontSize = 12, Foreground = AccentTextBrush },
+        };
+        AutomationProperties.SetName(button, name);
+        ToolTipService.SetToolTip(button, tip);
+        return button;
+    }
+
+    private void QueueItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button button && button.Tag is Track track)
+        {
+            PlayTrack(track, _queue.ToList());
+            Status($"Playing '{track.Title}' now.");
+        }
+    }
+
+    private void MoveQueueItem(int index, int delta)
+    {
+        int target = index + delta;
+        if (index < 0 || index >= _queue.Count || target < 0 || target >= _queue.Count) return;
+        if (_current != null)
+        {
+            int currentIndex = _queue.FindIndex(t => t.Id == _current.Id);
+            if (index == currentIndex || target == currentIndex) return;
+        }
+        (_queue[index], _queue[target]) = (_queue[target], _queue[index]);
+        SaveSession();
+        RefreshQueuePanel();
+        Status("Queue order changed.");
+    }
+
+    private void RemoveQueueItem(Track track)
+    {
+        if (_current != null && _current.Id == track.Id)
+        {
+            Status("The playing track stays in the queue.");
+            return;
+        }
+        if (_queue.RemoveAll(t => t.Id == track.Id) > 0)
+        {
+            SaveSession();
+            RefreshQueuePanel();
+            Status($"Removed '{track.Title}' from the queue.");
+        }
     }
 
     // ---------------------------------------------------------------- mini player and external commands
@@ -1988,6 +2551,28 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
     public bool MiniIsPlaying => _isPlaying;
 
     public ImageBrush? MiniCoverBrush() => _current == null ? null : CoverBrush(_current);
+
+    public bool MiniHasTrack => _current != null;
+
+    public double MiniPositionSeconds => _lastPositionSeconds;
+
+    public double MiniDurationSeconds => _lastDurationSeconds;
+
+    public (int X, int Y)? MiniSavedPosition => _miniX >= 0 && _miniY >= 0 ? (_miniX, _miniY) : null;
+
+    public void OnMiniMoved(int x, int y)
+    {
+        _miniX = x;
+        _miniY = y;
+    }
+
+    public void OnMiniClosed()
+    {
+        _miniOpen = false;
+        SaveSession();
+    }
+
+    public void ExternalSeekTo(double seconds) => SeekTo(seconds);
 
     public void ExternalTogglePlayPause() => TogglePlayPause();
 
@@ -2020,6 +2605,73 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
         _selectedPlaylistId = id;
         ShowPlaylists();
         if (_visible.Count > 0) PlayTrack(_visible[0], _visible);
+    }
+
+    // ---------------------------------------------------------------- offline track cache
+
+    private static string AudioCachePathFor(Track track)
+    {
+        string ext = ".mp3";
+        try
+        {
+            var uri = new Uri(AbsoluteUrl(track.AudioUrl));
+            string e = Path.GetExtension(uri.AbsolutePath);
+            if (!string.IsNullOrWhiteSpace(e) && e.Length <= 6) ext = e;
+        }
+        catch { }
+        string safeId = string.Concat(track.Id.Where(char.IsLetterOrDigit));
+        if (safeId.Length == 0) safeId = Math.Abs(track.AudioUrl.GetHashCode()).ToString();
+        return Path.Combine(AppStorage.AudioCacheFolder, safeId + ext);
+    }
+
+    private static string? FindCachedAudio(Track track)
+    {
+        try
+        {
+            if (string.IsNullOrEmpty(track.AudioUrl)) return null;
+            string path = AudioCachePathFor(track);
+            return File.Exists(path) && new FileInfo(path).Length > 1024 ? path : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private void QueueAudioDownload(Track track)
+    {
+        if (string.IsNullOrEmpty(track.AudioUrl)) return;
+        string target;
+        try { target = AudioCachePathFor(track); } catch { return; }
+        lock (_downloadsInFlight)
+        {
+            if (!_downloadsInFlight.Add(target)) return;
+        }
+        string url = AbsoluteUrl(track.AudioUrl);
+        _ = Task.Run(async () =>
+        {
+            string temp = target + ".tmp";
+            try
+            {
+                Directory.CreateDirectory(AppStorage.AudioCacheFolder);
+                using var response = await _downloadHttp.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
+                response.EnsureSuccessStatusCode();
+                await using (var input = await response.Content.ReadAsStreamAsync())
+                await using (var output = File.Create(temp))
+                {
+                    await input.CopyToAsync(output);
+                }
+                File.Move(temp, target, true);
+            }
+            catch
+            {
+                try { if (File.Exists(temp)) File.Delete(temp); } catch { }
+            }
+            finally
+            {
+                lock (_downloadsInFlight) { _downloadsInFlight.Remove(target); }
+            }
+        });
     }
 
     // ---------------------------------------------------------------- helpers
@@ -2089,6 +2741,9 @@ public sealed class GitHubRelease
     [JsonPropertyName("html_url")]
     public string? HtmlUrl { get; set; }
 
+    [JsonPropertyName("body")]
+    public string? Body { get; set; }
+
     [JsonPropertyName("assets")]
     public List<GitHubReleaseAsset>? Assets { get; set; }
 }
@@ -2110,6 +2765,15 @@ public sealed class PlayerSession
     public string View { get; set; } = "";
     public string? SelectedPlaylistId { get; set; }
     public string RepeatMode { get; set; } = "off";
+    public double Volume { get; set; } = 80;
+    public bool Muted { get; set; }
+    public int WindowX { get; set; }
+    public int WindowY { get; set; }
+    public int WindowWidth { get; set; }
+    public int WindowHeight { get; set; }
+    public int MiniX { get; set; } = -1;
+    public int MiniY { get; set; } = -1;
+    public bool MiniOpen { get; set; }
 }
 
 public sealed class VariousArtistsFile

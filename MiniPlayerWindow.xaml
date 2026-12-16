@@ -5,50 +5,73 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     Title="Cobolt Stream Mini">
 
-    <Grid x:Name="MiniRoot" Background="#FF0B0E14" Padding="12,8,8,8" ColumnSpacing="10">
-        <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="Auto" />
-            <ColumnDefinition Width="*" />
-            <ColumnDefinition Width="Auto" />
-        </Grid.ColumnDefinitions>
+    <Grid x:Name="MiniRoot" Background="#FF0B0E14" Padding="12,8,8,8" RowSpacing="4">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
 
-        <Border x:Name="MiniCover" Width="52" Height="52" CornerRadius="8">
-            <Border.Background>
-                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                    <GradientStop Color="#FF2F6BFF" Offset="0" />
-                    <GradientStop Color="#FF7C3AED" Offset="1" />
-                </LinearGradientBrush>
-            </Border.Background>
-        </Border>
+        <Grid ColumnSpacing="10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
 
-        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
-            <TextBlock x:Name="MiniTitle" Text="Nothing playing" FontSize="13" FontWeight="SemiBold"
-                       Foreground="White" TextTrimming="CharacterEllipsis" />
-            <TextBlock x:Name="MiniArtist" Text="Pick a track to start" FontSize="11.5"
-                       Foreground="#A6FFFFFF" TextTrimming="CharacterEllipsis" />
-        </StackPanel>
+            <Border x:Name="MiniCover" Width="52" Height="52" CornerRadius="8">
+                <Border.Background>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                        <GradientStop Color="#FF2F6BFF" Offset="0" />
+                        <GradientStop Color="#FF7C3AED" Offset="1" />
+                    </LinearGradientBrush>
+                </Border.Background>
+            </Border>
 
-        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-            <Button x:Name="MiniPreviousButton" Width="32" Height="32" Padding="0" CornerRadius="8"
-                    Background="Transparent" BorderThickness="0" Click="MiniPreviousButton_Click"
-                    ToolTipService.ToolTip="Previous" AutomationProperties.Name="Mini previous">
-                <FontIcon Glyph="&#xE892;" FontSize="12" Foreground="White" />
-            </Button>
-            <Button x:Name="MiniPlayPauseButton" Width="34" Height="34" Padding="0" CornerRadius="17"
-                    Background="#FF2F6BFF" BorderThickness="0" Click="MiniPlayPauseButton_Click"
-                    ToolTipService.ToolTip="Play or pause" AutomationProperties.Name="Mini play or pause">
-                <FontIcon x:Name="MiniPlayPauseIcon" Glyph="&#xE768;" FontSize="12" Foreground="White" />
-            </Button>
-            <Button x:Name="MiniNextButton" Width="32" Height="32" Padding="0" CornerRadius="8"
-                    Background="Transparent" BorderThickness="0" Click="MiniNextButton_Click"
-                    ToolTipService.ToolTip="Next" AutomationProperties.Name="Mini next">
-                <FontIcon Glyph="&#xE893;" FontSize="12" Foreground="White" />
-            </Button>
-            <Button x:Name="MiniCloseButton" Width="32" Height="32" Padding="0" CornerRadius="8"
-                    Background="Transparent" BorderThickness="0" Click="MiniCloseButton_Click"
-                    ToolTipService.ToolTip="Close mini player" AutomationProperties.Name="Close mini player">
-                <FontIcon Glyph="&#xE711;" FontSize="12" Foreground="#A6FFFFFF" />
-            </Button>
-        </StackPanel>
+            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                <TextBlock x:Name="MiniTitle" Text="Nothing playing" FontSize="13" FontWeight="SemiBold"
+                           Foreground="White" TextTrimming="CharacterEllipsis" />
+                <TextBlock x:Name="MiniArtist" Text="Pick a track to start" FontSize="11.5"
+                           Foreground="#A6FFFFFF" TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+
+            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                <Button x:Name="MiniPreviousButton" Width="32" Height="32" Padding="0" CornerRadius="8"
+                        Background="Transparent" BorderThickness="0" Click="MiniPreviousButton_Click"
+                        ToolTipService.ToolTip="Previous" AutomationProperties.Name="Mini previous">
+                    <FontIcon Glyph="&#xE892;" FontSize="12" Foreground="White" />
+                </Button>
+                <Button x:Name="MiniPlayPauseButton" Width="34" Height="34" Padding="0" CornerRadius="17"
+                        Background="#FF2F6BFF" BorderThickness="0" Click="MiniPlayPauseButton_Click"
+                        ToolTipService.ToolTip="Play or pause" AutomationProperties.Name="Mini play or pause">
+                    <FontIcon x:Name="MiniPlayPauseIcon" Glyph="&#xE768;" FontSize="12" Foreground="White" />
+                </Button>
+                <Button x:Name="MiniNextButton" Width="32" Height="32" Padding="0" CornerRadius="8"
+                        Background="Transparent" BorderThickness="0" Click="MiniNextButton_Click"
+                        ToolTipService.ToolTip="Next" AutomationProperties.Name="Mini next">
+                    <FontIcon Glyph="&#xE893;" FontSize="12" Foreground="White" />
+                </Button>
+                <Button x:Name="MiniCloseButton" Width="32" Height="32" Padding="0" CornerRadius="8"
+                        Background="Transparent" BorderThickness="0" Click="MiniCloseButton_Click"
+                        ToolTipService.ToolTip="Close mini player" AutomationProperties.Name="Close mini player">
+                    <FontIcon Glyph="&#xE711;" FontSize="12" Foreground="#A6FFFFFF" />
+                </Button>
+            </StackPanel>
+        </Grid>
+
+        <Grid Grid.Row="1" ColumnSpacing="6">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock x:Name="MiniTimeText" Text="0:00" FontSize="10.5" MinWidth="30" TextAlignment="Right"
+                       Foreground="#99FFFFFF" VerticalAlignment="Center" />
+            <Slider Grid.Column="1" x:Name="MiniSeekSlider" Minimum="0" Maximum="1" Value="0"
+                    StepFrequency="1" SmallChange="5" LargeChange="15" VerticalAlignment="Center"
+                    ValueChanged="MiniSeekSlider_ValueChanged" IsEnabled="False"
+                    AutomationProperties.Name="Mini seek" />
+            <TextBlock Grid.Column="2" x:Name="MiniDurationText" Text="0:00" FontSize="10.5" MinWidth="30"
+                       Foreground="#99FFFFFF" VerticalAlignment="Center" />
+        </Grid>
     </Grid>
 </Window>
