@@ -22,6 +22,17 @@ Download `CoboltStream-WinUI-<version>-win-x64.zip`.
 
 The portable zip has no installer, no Start menu shortcut, and no uninstall entry. The built-in update works in both versions.
 
+## If you use version 1.10.0
+
+Version 1.10.0 cannot update itself. Do not use **Update now** in that version.
+
+1. Download version 1.10.1 or later from the [Releases page](https://github.com/BMYP389/CoboltStream-WinUI/releases/latest).
+2. Installer users: run the setup file by hand once. It installs over your current copy.
+3. Portable zip users: extract the new zip and use that copy.
+4. Built-in updates work again from version 1.10.1.
+
+Your playlists and settings stay in `%LOCALAPPDATA%\CoboltStreamWinUI`. The installer does not remove them.
+
 ## Checksums
 
 Each release includes `SHA256SUMS.txt`. It holds a SHA-256 fingerprint for the installer and the portable zip. Compare it with your downloaded file to check that the file is complete and unchanged. The app also checks the update zip against this file before it installs an update.

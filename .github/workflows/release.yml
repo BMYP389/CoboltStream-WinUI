@@ -111,6 +111,20 @@ jobs:
           }
           [IO.File]::WriteAllText("SHA256SUMS.txt", ($lines -join "`n") + "`n", (New-Object Text.UTF8Encoding($false)))
 
+      - name: Verify SHA-256 checksums
+        shell: pwsh
+        run: |
+          $lines = Get-Content SHA256SUMS.txt
+          if ($lines.Count -ne 2) { throw "Expected 2 checksum lines." }
+          foreach ($line in $lines) {
+            if ($line -notmatch '^([0-9a-f]{64})  (.+)$') { throw "Bad checksum line: $line" }
+            $expected = $Matches[1]
+            $file = $Matches[2]
+            if (-not (Test-Path $file)) { throw "File not found: $file" }
+            $actual = (Get-FileHash -Path $file -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actual -ne $expected) { throw "Checksum mismatch for $file" }
+          }
+
       - name: Create GitHub Release
         shell: pwsh
         env:
@@ -128,9 +142,23 @@ jobs:
           - **Portable zip:** CoboltStream-WinUI-$tag-win-x64.zip
           - **Checksums:** SHA256SUMS.txt
 
-          See [INSTALL.md](https://github.com/${{ github.repository }}/blob/main/INSTALL.md) for install and removal steps, checksum details, and the Windows warning you may see.
+          See [INSTALL.md](https://github.com/${{ github.repository }}/blob/main/INSTALL.md) for install, update, and removal steps, checksum details, and the Windows warning you may see.
           "@
           $body = $install.Trim() + [Environment]::NewLine + [Environment]::NewLine + $notes.Trim() + [Environment]::NewLine
           $bodyPath = Join-Path $env:RUNNER_TEMP "release-body.md"
           [IO.File]::WriteAllText($bodyPath, $body, (New-Object Text.UTF8Encoding($false)))
           gh release create "${{ github.ref_name }}" "CoboltStream-WinUI-$tag-win-x64.zip" "CoboltStream-WinUI-$tag-win-x64-setup.exe" "SHA256SUMS.txt" --title "${{ github.ref_name }}" --notes-file $bodyPath
+
+  verify-update:
+    needs: release
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify silent install, update, and uninstall
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./.github/scripts/verify-update.ps1 -Repository "${{ github.repository }}" -Tag "${{ github.ref_name }}"

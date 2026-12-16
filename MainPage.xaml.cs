@@ -46,6 +46,8 @@ param(
     [string]$LogPath
 )
 $ErrorActionPreference = "Stop"
+# Leave the app folder so Windows can move the old app folder aside.
+Set-Location -LiteralPath ([System.IO.Path]::GetTempPath())
 $backupDir = Join-Path $UpdateDir "backup"
 $movedAside = $false
 $proc = $null
@@ -418,6 +420,7 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
             var psi = new ProcessStartInfo
             {
                 FileName = "powershell.exe",
+                WorkingDirectory = Path.GetTempPath(),
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 WindowStyle = ProcessWindowStyle.Hidden,
