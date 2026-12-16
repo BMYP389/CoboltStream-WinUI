@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Security.Cryptography;
 using System.IO.Compression;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -123,6 +124,8 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
     private Track? _current;
     private string? _updateUrl;
     private string? _updateAssetUrl;
+    private string? _updateAssetName;
+    private string? _updateChecksumUrl;
     private string? _updateTag;
     private bool _updateBusy;
     private bool _updateFallback;
@@ -227,6 +230,11 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
                 !string.IsNullOrWhiteSpace(a.BrowserDownloadUrl)
                 && (a.Name ?? "").EndsWith(".zip", StringComparison.OrdinalIgnoreCase));
             _updateAssetUrl = asset?.BrowserDownloadUrl;
+            _updateAssetName = asset?.Name ?? "";
+            var checksum = release.Assets?.FirstOrDefault(a =>
+                !string.IsNullOrWhiteSpace(a.BrowserDownloadUrl)
+                && string.Equals((a.Name ?? "").Trim(), "SHA256SUMS.txt", StringComparison.OrdinalIgnoreCase));
+            _updateChecksumUrl = checksum?.BrowserDownloadUrl;
             UpdateDownloadButton.Content = string.IsNullOrEmpty(_updateAssetUrl) ? "Open release page" : "Update now";
             AutomationProperties.SetName(UpdateDownloadButton,
                 string.IsNullOrEmpty(_updateAssetUrl) ? "Open release page" : "Install update");
@@ -319,6 +327,34 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
         UpdateNotice.Visibility = Visibility.Collapsed;
     }
 
+    private async Task<string> FetchExpectedUpdateHashAsync()
+    {
+        if (string.IsNullOrEmpty(_updateChecksumUrl) || string.IsNullOrEmpty(_updateAssetName))
+            throw new InvalidOperationException("This release does not include a SHA-256 checksum.");
+        string text = await _http.GetStringAsync(_updateChecksumUrl);
+        foreach (string rawLine in text.Replace("\r\n", "\n").Split('\n'))
+        {
+            string line = rawLine.Trim();
+            if (line.Length == 0) continue;
+            int split = line.IndexOfAny(new[] { ' ', '\t' });
+            if (split <= 0) continue;
+            string hash = line[..split].Trim();
+            string name = line[split..].Trim().TrimStart('*');
+            if (name.Contains('/') || name.Contains('\\')) name = Path.GetFileName(name);
+            if (hash.Length == 64 && hash.All(c => Uri.IsHexDigit(c))
+                && string.Equals(name, _updateAssetName, StringComparison.OrdinalIgnoreCase))
+                return hash;
+        }
+        throw new InvalidOperationException("The release checksum does not list the update zip.");
+    }
+
+    private static async Task<string> ComputeFileSha256Async(string path)
+    {
+        await using var stream = File.OpenRead(path);
+        byte[] hash = await SHA256.HashDataAsync(stream);
+        return Convert.ToHexString(hash).ToLowerInvariant();
+    }
+
     private async void UpdateDownloadButton_Click(object sender, RoutedEventArgs e)
     {
         if (_updateBusy) return;
@@ -333,6 +369,8 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
         UpdateDownloadButton.IsEnabled = false;
         try
         {
+            if (string.IsNullOrEmpty(_updateChecksumUrl) || string.IsNullOrEmpty(_updateAssetName))
+                throw new InvalidOperationException("This release does not include a SHA-256 checksum.");
             SaveSession();
             string updateRoot = Path.Combine(PlaylistFolder, "update");
             if (Directory.Exists(updateRoot)) Directory.Delete(updateRoot, true);
@@ -347,6 +385,20 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
                 await using var input = await response.Content.ReadAsStreamAsync();
                 await using var output = File.Create(zipPath);
                 await input.CopyToAsync(output);
+            }
+
+            UpdateNoticeText.Text = $"Verifying version {_updateTag}...";
+            try
+            {
+                string expectedHash = await FetchExpectedUpdateHashAsync();
+                string actualHash = await ComputeFileSha256Async(zipPath);
+                if (!string.Equals(expectedHash, actualHash, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("The update file failed its SHA-256 checksum check.");
+            }
+            catch
+            {
+                try { if (Directory.Exists(updateRoot)) Directory.Delete(updateRoot, true); } catch { }
+                throw;
             }
 
             UpdateNoticeText.Text = $"Unpacking version {_updateTag}...";

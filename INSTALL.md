@@ -22,6 +22,10 @@ Download `CoboltStream-WinUI-<version>-win-x64.zip`.
 
 The portable zip has no installer, no Start menu shortcut, and no uninstall entry. The built-in update works in both versions.
 
+## Checksums
+
+Each release includes `SHA256SUMS.txt`. It holds a SHA-256 fingerprint for the installer and the portable zip. Compare it with your downloaded file to check that the file is complete and unchanged. The app also checks the update zip against this file before it installs an update.
+
 ## Windows warning
 
 The app and installer are not code-signed yet. Windows may show **Windows protected your PC** when you run them.

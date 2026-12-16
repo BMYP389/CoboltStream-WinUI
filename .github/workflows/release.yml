@@ -96,6 +96,21 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Installer code signing failed." }
           Remove-Item $certPath -Force -ErrorAction SilentlyContinue
 
+      - name: Make SHA-256 checksums
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}" -replace '/', '-'
+          $files = @(
+            "CoboltStream-WinUI-$tag-win-x64.zip",
+            "CoboltStream-WinUI-$tag-win-x64-setup.exe"
+          )
+          $lines = foreach ($file in $files) {
+            if (-not (Test-Path $file)) { throw "File not found: $file" }
+            $hash = (Get-FileHash -Path $file -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $file"
+          }
+          [IO.File]::WriteAllText("SHA256SUMS.txt", ($lines -join "`n") + "`n", (New-Object Text.UTF8Encoding($false)))
+
       - name: Create GitHub Release
         shell: pwsh
         env:
@@ -107,14 +122,15 @@ jobs:
           $install = @"
           ## Install
 
-          Two downloads are attached below:
+          Downloads are attached below:
 
           - **Installer:** CoboltStream-WinUI-$tag-win-x64-setup.exe
           - **Portable zip:** CoboltStream-WinUI-$tag-win-x64.zip
+          - **Checksums:** SHA256SUMS.txt
 
-          See [INSTALL.md](https://github.com/${{ github.repository }}/blob/main/INSTALL.md) for install and removal steps and the Windows warning you may see.
+          See [INSTALL.md](https://github.com/${{ github.repository }}/blob/main/INSTALL.md) for install and removal steps, checksum details, and the Windows warning you may see.
           "@
           $body = $install.Trim() + [Environment]::NewLine + [Environment]::NewLine + $notes.Trim() + [Environment]::NewLine
           $bodyPath = Join-Path $env:RUNNER_TEMP "release-body.md"
           [IO.File]::WriteAllText($bodyPath, $body, (New-Object Text.UTF8Encoding($false)))
-          gh release create "${{ github.ref_name }}" "CoboltStream-WinUI-$tag-win-x64.zip" "CoboltStream-WinUI-$tag-win-x64-setup.exe" --title "${{ github.ref_name }}" --notes-file $bodyPath
+          gh release create "${{ github.ref_name }}" "CoboltStream-WinUI-$tag-win-x64.zip" "CoboltStream-WinUI-$tag-win-x64-setup.exe" "SHA256SUMS.txt" --title "${{ github.ref_name }}" --notes-file $bodyPath

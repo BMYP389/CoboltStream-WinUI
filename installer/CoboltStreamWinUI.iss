@@ -3,7 +3,7 @@
 #define MyAppPublisher "BMYP389"
 
 #ifndef MyAppVersion
-  #define MyAppVersion "1.9.0"
+  #define MyAppVersion "1.10.0"
 #endif
 #ifndef MyAppTag
   #define MyAppTag "v" + MyAppVersion
