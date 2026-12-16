@@ -51,6 +51,20 @@ try {
     if ($running) { try { $running.WaitForExit(30000) | Out-Null } catch { } }
     Start-Sleep -Milliseconds 1200
     Copy-Item -Path (Join-Path $SourceDir "*") -Destination $TargetDir -Recurse -Force
+    # Remove files that are not in the new version, so stale runtime files cannot break the new app.
+    try {
+        $sourceRoot = (Resolve-Path -LiteralPath $SourceDir).Path.TrimEnd('\')
+        $targetRoot = (Resolve-Path -LiteralPath $TargetDir).Path.TrimEnd('\')
+        $keep = @{}
+        Get-ChildItem -LiteralPath $sourceRoot -Recurse -File | ForEach-Object { $keep[$_.FullName.Substring($sourceRoot.Length + 1)] = $true }
+        Get-ChildItem -LiteralPath $targetRoot -Recurse -File | ForEach-Object {
+            $rel = $_.FullName.Substring($targetRoot.Length + 1)
+            if (-not $keep.ContainsKey($rel)) { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }
+        }
+        Get-ChildItem -LiteralPath $targetRoot -Recurse -Directory | Sort-Object { $_.FullName.Length } -Descending | ForEach-Object {
+            if (-not (Get-ChildItem -LiteralPath $_.FullName -Force)) { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }
+        }
+    } catch { }
     Start-Process -FilePath (Join-Path $TargetDir $ExeName) -WorkingDirectory $TargetDir
     "Copied update from $SourceDir to $TargetDir and restarted $ExeName." | Set-Content -Path $LogPath -Encoding UTF8
 } catch {

@@ -27,6 +27,9 @@ jobs:
           if (-not (Test-Path "$out/CoboltStreamWinUI.exe")) {
             throw "Build output not found: $out"
           }
+          if (-not (Test-Path "$out/hostfxr.dll") -or -not (Test-Path "$out/coreclr.dll")) {
+            throw "Build output is not self-contained: .NET runtime files are missing."
+          }
           Remove-Item "$out/*.pdb" -Force -ErrorAction SilentlyContinue
           $stage = "package/CoboltStream-WinUI"
           New-Item -ItemType Directory -Path $stage -Force | Out-Null
