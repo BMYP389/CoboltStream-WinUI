@@ -8,7 +8,7 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d">
 
-    <Grid Background="{StaticResource PageScrimBrush}">
+    <Grid x:Name="RootGrid" Background="{StaticResource PageScrimBrush}" PreviewKeyDown="RootGrid_PreviewKeyDown">
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="252" />
             <ColumnDefinition Width="*" />
@@ -616,13 +616,18 @@
 
             <!-- Player bar -->
             <Border Grid.Row="1" Background="{StaticResource PlayerBrush}"
-                    BorderBrush="{StaticResource HairlineBrush}" BorderThickness="0,1,0,0" Padding="16,10">
-                <Grid ColumnSpacing="16">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="2*" />
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
+                    BorderBrush="{StaticResource HairlineBrush}" BorderThickness="0,1,0,0" Padding="16,8,16,10">
+                <Grid RowSpacing="4">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="2*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
 
                     <Grid Grid.Column="0">
                         <Grid.ColumnDefinitions>
@@ -668,11 +673,35 @@
 
                     <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8"
                                 HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <Button x:Name="MiniPlayerButton" Style="{StaticResource IconButtonStyle}"
+                                Click="MiniPlayerButton_Click" ToolTipService.ToolTip="Mini player"
+                                AutomationProperties.Name="Open mini player">
+                            <FontIcon Glyph="&#xE8A7;" FontSize="14" />
+                        </Button>
                         <FontIcon Glyph="&#xE767;" FontSize="14" Foreground="{StaticResource SecondaryTextBrush}" />
                         <Slider x:Name="VolumeSlider" Width="110" Minimum="0" Maximum="100" Value="80"
                                 ValueChanged="VolumeSlider_ValueChanged" VerticalAlignment="Center"
                                 AutomationProperties.Name="Volume" />
                     </StackPanel>
+                    </Grid>
+
+                    <Grid Grid.Row="1" ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="SeekTimeText" Text="0:00" FontSize="11.5" MinWidth="34" TextAlignment="Right"
+                                   Foreground="{StaticResource SecondaryTextBrush}" VerticalAlignment="Center" />
+                        <Slider Grid.Column="1" x:Name="SeekSlider" Minimum="0" Maximum="1" Value="0"
+                                StepFrequency="1" SmallChange="5" LargeChange="15" VerticalAlignment="Center"
+                                ValueChanged="SeekSlider_ValueChanged" IsEnabled="False"
+                                PointerPressed="SeekSlider_PointerPressed" PointerReleased="SeekSlider_PointerReleased"
+                                PointerCanceled="SeekSlider_PointerReleased" PointerCaptureLost="SeekSlider_PointerReleased"
+                                AutomationProperties.Name="Seek" />
+                        <TextBlock Grid.Column="2" x:Name="SeekDurationText" Text="0:00" FontSize="11.5" MinWidth="34"
+                                   Foreground="{StaticResource SecondaryTextBrush}" VerticalAlignment="Center" />
+                    </Grid>
                 </Grid>
             </Border>
         </Grid>

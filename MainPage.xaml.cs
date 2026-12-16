@@ -7,6 +7,7 @@ using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -101,6 +102,9 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
     private PlayerSession? _session;
     private bool _sessionRestored;
     private readonly DispatcherTimer _sessionTimer;
+    private readonly DispatcherTimer _seekTimer;
+    private bool _seekDragging;
+    private bool _seekSuppress;
     private bool _isPlaying;
     private bool _loaded;
 
@@ -128,15 +132,27 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
         _sessionTimer.Tick += (_, _) => { if (_current != null) { UpdateTimeline(); SaveSession(); } };
         _sessionTimer.Start();
 
+        _seekTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+        _seekTimer.Tick += (_, _) => UpdateSeekUi();
+        _seekTimer.Start();
+
+        App.Player = this;
+
         LoadPlaylists();
+        JumpList.Update(OrderedPlaylists());
         LoadSession();
         UpdateRepeatUi();
         PlaylistStorageText.Text = "Saved on this PC only: " + PlaylistPath;
 
         Loaded += async (_, _) =>
         {
-            if (App.MainAppWindow != null) App.MainAppWindow.Closed += (_, _) => SaveSession();
+            if (App.MainAppWindow != null)
+            {
+                App.MainAppWindow.Closed += (_, _) => SaveSession();
+                App.MainAppWindow.AppWindow.Closing += (_, _) => SaveSession();
+            }
             await LoadCatalogAsync();
+            App.MarkPlayerReady();
             _ = CheckForUpdatesAsync();
         };
     }
@@ -289,7 +305,7 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
 
             UpdateNoticeText.Text = $"Version {_updateTag} is downloaded. Restarting to finish the update...";
             await Task.Delay(1000);
-            Application.Current.Exit();
+            App.ExitApplication();
         }
         catch (Exception ex)
         {
@@ -747,7 +763,6 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
             Margin = new Thickness(10, 0, 6, 0),
         };
 
-        bool inPlaylistView = _view == "playlists";
         var action = new Button
         {
             Width = 32,
@@ -762,14 +777,13 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
             Tag = t,
             Content = new FontIcon
             {
-                Glyph = inPlaylistView ? "\uE74D" : "\uE710",
+                Glyph = "\uE712",
                 FontSize = 12,
-                Foreground = inPlaylistView ? SecondaryBrush : AccentTextBrush,
+                Foreground = AccentTextBrush,
             },
         };
-        AutomationProperties.SetName(action,
-            (inPlaylistView ? "Remove " + t.Title + " from playlist" : "Add " + t.Title + " to playlist"));
-        ToolTipService.SetToolTip(action, inPlaylistView ? "Remove from playlist" : "Add to playlist");
+        AutomationProperties.SetName(action, "Options for " + t.Title);
+        ToolTipService.SetToolTip(action, "More options");
         action.Click += TrackActionButton_Click;
 
         var grid = new Grid();
@@ -1085,7 +1099,9 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
         if (sender is Border border) border.Background = TransparentBrush;
     }
 
-    private void PlayPauseButton_Click(object sender, RoutedEventArgs e)
+    private void PlayPauseButton_Click(object sender, RoutedEventArgs e) => TogglePlayPause();
+
+    private void TogglePlayPause()
     {
         if (_current == null)
         {
@@ -1141,11 +1157,137 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
         AutomationProperties.SetName(RepeatButton, label);
     }
 
-    private void VolumeSlider_ValueChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
+    private void VolumeSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
     {
         if (double.IsNaN(e.NewValue)) return;
         _player.Volume = Math.Clamp(e.NewValue / 100.0, 0.0, 1.0);
     }
+
+    private void SeekSlider_PointerPressed(object sender, PointerRoutedEventArgs e) => _seekDragging = true;
+
+    private void SeekSlider_PointerReleased(object sender, PointerRoutedEventArgs e) => _seekDragging = false;
+
+    private void SeekSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
+    {
+        if (_seekSuppress || _current == null) return;
+        double seconds = e.NewValue;
+        try { _player.PlaybackSession.Position = TimeSpan.FromSeconds(seconds); } catch { }
+        SeekTimeText.Text = FormatTime((int)seconds);
+        UpdateTimeline();
+    }
+
+    private void UpdateSeekUi()
+    {
+        if (_seekDragging || _seekSuppress) return;
+        if (_current == null)
+        {
+            SeekTimeText.Text = "0:00";
+            SeekDurationText.Text = "0:00";
+            if (SeekSlider.IsEnabled || SeekSlider.Value != 0 || SeekSlider.Maximum != 1)
+            {
+                _seekSuppress = true;
+                try
+                {
+                    SeekSlider.Maximum = 1;
+                    SeekSlider.Value = 0;
+                    SeekSlider.IsEnabled = false;
+                }
+                finally { _seekSuppress = false; }
+            }
+            return;
+        }
+
+        double duration = 0, position = 0;
+        try
+        {
+            var playback = _player.PlaybackSession;
+            duration = playback.NaturalDuration.TotalSeconds;
+            position = playback.Position.TotalSeconds;
+        }
+        catch { }
+        if (duration <= 0) duration = _current.Duration;
+        if (position <= 0 && _pendingSeekSeconds > 0) position = _pendingSeekSeconds;
+        if (duration <= 0) duration = 1;
+        position = Math.Clamp(position, 0, duration);
+
+        _seekSuppress = true;
+        try
+        {
+            SeekSlider.Maximum = duration;
+            SeekSlider.Value = position;
+            SeekSlider.IsEnabled = true;
+        }
+        finally { _seekSuppress = false; }
+        SeekTimeText.Text = FormatTime((int)position);
+        SeekDurationText.Text = FormatTime((int)duration);
+    }
+
+    private void MiniPlayerButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (App.MiniWindow == null)
+        {
+            var mini = new MiniPlayerWindow();
+            App.MiniWindow = mini;
+            mini.Activate();
+        }
+        else
+        {
+            App.MiniWindow.Activate();
+        }
+    }
+
+    private void RootGrid_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        bool ctrl = IsKeyDown(Windows.System.VirtualKey.Control);
+        bool alt = IsKeyDown(Windows.System.VirtualKey.Menu);
+        if (ctrl && !alt && e.Key == Windows.System.VirtualKey.F)
+        {
+            SearchBox.Focus(FocusState.Programmatic);
+            SearchBox.SelectAll();
+            e.Handled = true;
+            return;
+        }
+        if (ctrl || alt) return;
+
+        var focused = FocusManager.GetFocusedElement(XamlRoot);
+        if (focused is TextBox || focused is PasswordBox || focused is RichEditBox
+            || focused is AutoSuggestBox || focused is Slider || focused is ComboBox)
+            return;
+
+        bool repeat = e.KeyStatus.WasKeyDown;
+        switch (e.Key)
+        {
+            case Windows.System.VirtualKey.Space:
+                if (repeat) { e.Handled = true; break; }
+                TogglePlayPause();
+                e.Handled = true;
+                break;
+            case Windows.System.VirtualKey.Left:
+                if (repeat) { e.Handled = true; break; }
+                PlayPrevious();
+                e.Handled = true;
+                break;
+            case Windows.System.VirtualKey.Right:
+                if (repeat) { e.Handled = true; break; }
+                PlayNext();
+                e.Handled = true;
+                break;
+            case Windows.System.VirtualKey.Up:
+                SetVolume(VolumeSlider.Value + 5);
+                e.Handled = true;
+                break;
+            case Windows.System.VirtualKey.Down:
+                SetVolume(VolumeSlider.Value - 5);
+                e.Handled = true;
+                break;
+        }
+    }
+
+    private static bool IsKeyDown(Windows.System.VirtualKey key) =>
+        Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key)
+            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+
+    private void SetVolume(double value) => VolumeSlider.Value = Math.Clamp(value, 0, 100);
 
     private void OnMediaButtonPressed(SystemMediaTransportControls sender, SystemMediaTransportControlsButtonPressedEventArgs args)
     {
@@ -1279,6 +1421,7 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
         PlayerTitle.Text = track.Title;
         PlayerArtist.Text = string.IsNullOrEmpty(track.Artist) ? _artist : track.Artist;
         PlayerCover.Background = CoverBrush(track);
+        App.MiniWindow?.Refresh();
     }
 
     private void UpdateTransportUi()
@@ -1294,6 +1437,8 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
             // The media keys still work when the status update is unavailable.
         }
         UpdateTimeline();
+        UpdateSeekUi();
+        App.MiniWindow?.Refresh();
     }
 
     private void UpdateTimeline()
@@ -1527,6 +1672,7 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
         SortPlaylist(playlist);
         _playlists.Add(playlist);
         SavePlaylists();
+        JumpList.Update(OrderedPlaylists());
         return playlist;
     }
 
@@ -1722,6 +1868,7 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
         _playlists.Remove(playlist);
         _selectedPlaylistId = OrderedPlaylists().FirstOrDefault()?.Id;
         SavePlaylists();
+        JumpList.Update(OrderedPlaylists());
         Status($"Deleted playlist '{playlist.Name}'.");
         BuildPlaylistsPanel();
         ApplyPlaylistList();
@@ -1730,27 +1877,135 @@ try { Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue } ca
     private void TrackActionButton_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not Button button || button.Tag is not Track track) return;
+        var flyout = new MenuFlyout();
+
         if (_view == "playlists")
         {
-            RemoveFromCurrentPlaylist(track);
-            return;
+            var remove = new MenuFlyoutItem { Text = "Remove from playlist" };
+            AutomationProperties.SetName(remove, "Remove " + track.Title + " from playlist");
+            remove.Click += (_, _) => RemoveFromCurrentPlaylist(track);
+            flyout.Items.Add(remove);
+            flyout.Items.Add(new MenuFlyoutSeparator());
         }
 
-        var flyout = new MenuFlyout();
-        foreach (var playlist in OrderedPlaylists())
+        var playNext = new MenuFlyoutItem { Text = "Play next" };
+        AutomationProperties.SetName(playNext, "Play " + track.Title + " next");
+        playNext.Click += (_, _) => PlayNextInQueue(track);
+        flyout.Items.Add(playNext);
+
+        var addToQueue = new MenuFlyoutItem { Text = "Add to queue" };
+        AutomationProperties.SetName(addToQueue, "Add " + track.Title + " to queue");
+        addToQueue.Click += (_, _) => AddToQueue(track);
+        flyout.Items.Add(addToQueue);
+
+        if (_view != "playlists")
         {
-            var p = playlist;
-            var item = new MenuFlyoutItem { Text = $"Add to {p.Name}" };
-            AutomationProperties.SetName(item, $"Add to {p.Name}");
-            item.Click += (_, _) => AddTrackToPlaylist(track, p.Id);
-            flyout.Items.Add(item);
+            var ordered = OrderedPlaylists();
+            if (ordered.Count > 0)
+            {
+                flyout.Items.Add(new MenuFlyoutSeparator());
+                foreach (var playlist in ordered)
+                {
+                    var p = playlist;
+                    var item = new MenuFlyoutItem { Text = $"Add to {p.Name}" };
+                    AutomationProperties.SetName(item, $"Add to {p.Name}");
+                    item.Click += (_, _) => AddTrackToPlaylist(track, p.Id);
+                    flyout.Items.Add(item);
+                }
+            }
+            flyout.Items.Add(new MenuFlyoutSeparator());
+            var newItem = new MenuFlyoutItem { Text = "New playlist…" };
+            AutomationProperties.SetName(newItem, "New playlist");
+            newItem.Click += async (_, _) => await CreatePlaylistWithPromptAsync(track);
+            flyout.Items.Add(newItem);
         }
-        if (flyout.Items.Count > 0) flyout.Items.Add(new MenuFlyoutSeparator());
-        var newItem = new MenuFlyoutItem { Text = "New playlist…" };
-        AutomationProperties.SetName(newItem, "New playlist");
-        newItem.Click += async (_, _) => await CreatePlaylistWithPromptAsync(track);
-        flyout.Items.Add(newItem);
+
         flyout.ShowAt(button);
+    }
+
+    private void PlayNextInQueue(Track track)
+    {
+        if (_current == null)
+        {
+            PlayTrack(track, new List<Track> { track });
+            Status($"Playing '{track.Title}' now.");
+            return;
+        }
+        if (_current.Id == track.Id)
+        {
+            Status($"'{track.Title}' is already playing.");
+            return;
+        }
+        _queue.RemoveAll(t => t.Id == track.Id);
+        int currentIndex = _queue.FindIndex(t => t.Id == _current.Id);
+        if (currentIndex < 0 || currentIndex >= _queue.Count) _queue.Add(track);
+        else _queue.Insert(currentIndex + 1, track);
+        SaveSession();
+        Status($"Playing '{track.Title}' next.");
+    }
+
+    private void AddToQueue(Track track)
+    {
+        if (_current == null)
+        {
+            PlayTrack(track, new List<Track> { track });
+            Status($"Playing '{track.Title}' now.");
+            return;
+        }
+        if (_current.Id == track.Id)
+        {
+            Status($"'{track.Title}' is playing now.");
+            return;
+        }
+        _queue.RemoveAll(t => t.Id == track.Id);
+        _queue.Add(track);
+        SaveSession();
+        Status($"Added '{track.Title}' to the queue.");
+    }
+
+    // ---------------------------------------------------------------- mini player and external commands
+
+    public string MiniTitle => _current?.Title ?? "Nothing playing";
+
+    public string MiniArtist => _current == null
+        ? "Pick a track to start"
+        : (string.IsNullOrEmpty(_current.Artist) ? _artist : _current.Artist);
+
+    public bool MiniIsPlaying => _isPlaying;
+
+    public ImageBrush? MiniCoverBrush() => _current == null ? null : CoverBrush(_current);
+
+    public void ExternalTogglePlayPause() => TogglePlayPause();
+
+    public void ExternalNext() => PlayNext();
+
+    public void ExternalPrevious() => PlayPrevious();
+
+    public void HandleExternalCommand(string command)
+    {
+        if (string.IsNullOrWhiteSpace(command)) return;
+        switch (command)
+        {
+            case "playpause": TogglePlayPause(); break;
+            case "next": PlayNext(); break;
+            case "prev": PlayPrevious(); break;
+            case "show": App.ShowMainWindow(); break;
+            default:
+                if (command.StartsWith("playlist:", StringComparison.Ordinal))
+                    PlayPlaylistById(command.Substring("playlist:".Length));
+                break;
+        }
+    }
+
+    private void PlayPlaylistById(string id)
+    {
+        var playlist = _playlists.FirstOrDefault(p => p.Id == id);
+        if (playlist == null) return;
+        App.ShowMainWindow();
+        ClearSearch();
+        _selectedPlaylistId = id;
+        ShowPlaylists();
+        if (_visible.Count > 0) PlayTrack(_visible[0], _visible);
     }
 
     // ---------------------------------------------------------------- helpers
