@@ -40,7 +40,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Code signing failed." }
           Remove-Item $certPath -Force -ErrorAction SilentlyContinue
 
-      - name: Make zip
+      - name: Make portable zip
         shell: pwsh
         run: |
           $out = "bin/x64/Release/net10.0-windows10.0.26100.0/win-x64"
@@ -57,10 +57,49 @@ jobs:
           $tag = "${{ github.ref_name }}" -replace '/', '-'
           Compress-Archive -Path $stage -DestinationPath "CoboltStream-WinUI-$tag-win-x64.zip"
 
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $iscc = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup --no-progress -y
+            $iscc = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
+          }
+          if (-not (Test-Path $iscc)) { throw "ISCC.exe not found." }
+          $tag = "${{ github.ref_name }}" -replace '/', '-'
+          $version = $tag.TrimStart('v', 'V')
+          $stage = (Resolve-Path "package/CoboltStream-WinUI").Path
+          $outDir = (Get-Location).Path
+          & $iscc "/DMyAppVersion=$version" "/DMyAppTag=$tag" "/DSourceDir=$stage" "/DOutputDir=$outDir" "installer/CoboltStreamWinUI.iss"
+          if ($LASTEXITCODE -ne 0) { throw "Installer build failed." }
+          $setup = "CoboltStream-WinUI-$tag-win-x64-setup.exe"
+          if (-not (Test-Path $setup)) { throw "Installer not found: $setup" }
+
+      - name: Sign installer (optional)
+        shell: pwsh
+        env:
+          SIGN_CERT: ${{ secrets.SIGN_CERT_PFX_BASE64 }}
+          SIGN_CERT_PASSWORD: ${{ secrets.SIGN_CERT_PASSWORD }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:SIGN_CERT)) {
+            Write-Host "No signing certificate secret set. Skipping installer signing."
+            exit 0
+          }
+          $tag = "${{ github.ref_name }}" -replace '/', '-'
+          $setup = "CoboltStream-WinUI-$tag-win-x64-setup.exe"
+          $certPath = Join-Path $env:RUNNER_TEMP "codesign-installer.pfx"
+          [IO.File]::WriteAllBytes($certPath, [Convert]::FromBase64String($env:SIGN_CERT))
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if ($null -eq $signtool) { throw "signtool.exe not found." }
+          & $signtool.FullName sign /fd SHA256 /f $certPath /p $env:SIGN_CERT_PASSWORD /tr http://timestamp.digicert.com /td SHA256 $setup
+          if ($LASTEXITCODE -ne 0) { throw "Installer code signing failed." }
+          Remove-Item $certPath -Force -ErrorAction SilentlyContinue
+
       - name: Create GitHub Release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = "${{ github.ref_name }}" -replace '/', '-'
-          gh release create "${{ github.ref_name }}" "CoboltStream-WinUI-$tag-win-x64.zip" --title "${{ github.ref_name }}" --generate-notes
+          gh release create "${{ github.ref_name }}" "CoboltStream-WinUI-$tag-win-x64.zip" "CoboltStream-WinUI-$tag-win-x64-setup.exe" --title "${{ github.ref_name }}" --generate-notes

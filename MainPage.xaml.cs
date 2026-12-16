@@ -58,6 +58,10 @@ try {
     $movedAside = $true
     New-Item -ItemType Directory -Path $TargetDir -Force | Out-Null
     Copy-Item -Path (Join-Path $SourceDir "*") -Destination $TargetDir -Recurse -Force
+    # Keep the Inno Setup uninstaller files so uninstall still works after an in-app update.
+    foreach ($unins in @(Get-ChildItem -LiteralPath $backupDir -Filter "unins*.*" -File -ErrorAction SilentlyContinue)) {
+        Copy-Item -LiteralPath $unins.FullName -Destination (Join-Path $TargetDir $unins.Name) -Force
+    }
     $proc = Start-Process -FilePath (Join-Path $TargetDir $ExeName) -WorkingDirectory $TargetDir -PassThru
     $ok = $false
     for ($i = 0; $i -lt 30; $i++) {
