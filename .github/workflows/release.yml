@@ -102,4 +102,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = "${{ github.ref_name }}" -replace '/', '-'
-          gh release create "${{ github.ref_name }}" "CoboltStream-WinUI-$tag-win-x64.zip" "CoboltStream-WinUI-$tag-win-x64-setup.exe" --title "${{ github.ref_name }}" --generate-notes
+          $notes = gh api "repos/${{ github.repository }}/releases/generate-notes" -f tag_name="${{ github.ref_name }}" --jq .body
+          if ($LASTEXITCODE -ne 0) { throw "Could not generate release notes." }
+          $install = @"
+          ## Install
+
+          Two downloads are attached below:
+
+          - **Installer:** CoboltStream-WinUI-$tag-win-x64-setup.exe
+          - **Portable zip:** CoboltStream-WinUI-$tag-win-x64.zip
+
+          See [INSTALL.md](https://github.com/${{ github.repository }}/blob/main/INSTALL.md) for install and removal steps and the Windows warning you may see.
+          "@
+          $body = $install.Trim() + [Environment]::NewLine + [Environment]::NewLine + $notes.Trim() + [Environment]::NewLine
+          $bodyPath = Join-Path $env:RUNNER_TEMP "release-body.md"
+          [IO.File]::WriteAllText($bodyPath, $body, (New-Object Text.UTF8Encoding($false)))
+          gh release create "${{ github.ref_name }}" "CoboltStream-WinUI-$tag-win-x64.zip" "CoboltStream-WinUI-$tag-win-x64-setup.exe" --title "${{ github.ref_name }}" --notes-file $bodyPath
